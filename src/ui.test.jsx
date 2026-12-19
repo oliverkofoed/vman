@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+import React from "react";
+import { beforeAll, afterAll, afterEach, test, expect, vi } from "vitest";
+import {
+  render,
+  screen,
+  within,
+  waitFor,
+  cleanup,
+  fireEvent,
+} from "@testing-library/react";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { App } from "./main";
+const request = globalThis.fetch;
+const dir = mkdtempSync(join(tmpdir(), "vman-tests-"));
+const binary = join(dir, "server");
+let server, base;
+beforeAll(async () => {
+  execFileSync("go", ["build", "-o", binary, "."]);
+  server = spawn(binary, [], { env: { ...process.env, VMAN_PORT: "0" } });
+  base = await new Promise((resolve, reject) => {
+    server.stderr.on("data", (d) => {
+      const host = String(d).match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (host) resolve(host[0]);
+    });
+    server.on("exit", () => reject(Error("test preview exited")));
+  });
+  vi.stubGlobal("fetch", (path, opts) => request(base + path, opts));
+  window.scrollTo = () => {};
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: vi.fn(async () => {}) },
+    configurable: true,
+  });
+}, 30000);
+afterEach(cleanup);
+afterAll(() => {
+  server?.kill();
+  unlinkSync(binary);
+  rmdirSync(dir);
+  vi.unstubAllGlobals();
+});
+const button = (name) => screen.getByRole("button", { name });
+async function show(hash) {
+  history.replaceState(null, "", "#" + hash);
+  render(<App />);
+  await screen.findByRole("heading", { level: 1 });
+}
+test("overview renders four stacked timelines with a consistent color per VM", async () => {
+  await show("overview");
+  const panel = screen.getByRole("region", { name: "VM resource history" });
+  const plots = within(panel).getAllByRole("img");
+  expect(plots.map((p) => p.getAttribute("aria-label"))).toEqual([
+    "CPU over 24h",
+    "Memory over 24h",
+    "Storage over 24h",
+    "Network over 24h",
+  ]);
+  const keys = plots.map((p) =>
+    Array.from(p.querySelectorAll("path[data-vm]"), (el) => [
+      el.dataset.vm,
+      el.getAttribute("fill"),
+    ]),
+  );
+  expect(keys[0].length).toBe(12);
+  for (const k of keys) expect(k).toEqual(keys[0]);
+  fireEvent.click(button("7d"));
+  expect(within(panel).getAllByRole("img", { name: /over 7d/ })).toHaveLength(
+    4,
+  );
+  fireEvent.click(button("Highlight web-01"));
+  for (const p of plots)
+    expect(
+      p.querySelector('path[data-vm="vm-11"]').getAttribute("opacity"),
+    ).toBe("1");
+  fireEvent.change(screen.getByLabelText("Account"), {
+    target: { value: "alex" },
+  });
+  expect(
+    screen
+      .getByRole("region", { name: "VM resource history" })
+      .querySelectorAll("path[data-vm]"),
+  ).toHaveLength(8);
+  expect(screen.queryByText("web-01")).toBeNull();
+});
+test("View performance scopes all four stacks to the selected account", async () => {
+  await show("accounts");
+  const control = (name) =>
+    within(screen.getByRole("row", { name })).getByRole("button", {
+      name: "View performance",
+    });
+  const alex = control(/Alex Jensen/);
+  const owner = control(/Oliver Kofoed/);
+  fireEvent.click(alex);
+  const history = () =>
+    screen.getByRole("region", { name: "VM resource history" });
+  const plots = within(history()).getAllByRole("img");
+  expect(plots.map((p) => p.getAttribute("aria-label"))).toEqual([
+    "CPU over 24h",
+    "Memory over 24h",
+    "Storage over 24h",
+    "Network over 24h",
+  ]);
+  for (const plot of plots) {
+    expect(
+      Array.from(plot.querySelectorAll("path[data-vm]"), (p) => p.dataset.vm),
+    ).toEqual(["vm-16", "vm-20"]);
+  }
+  fireEvent.click(button("Highlight design-studio"));
+  fireEvent.click(button("7d"));
+  expect(
+    within(history()).getAllByRole("img", { name: /over 7d/ }),
+  ).toHaveLength(4);
+  fireEvent.click(owner);
+  expect(alex.getAttribute("aria-expanded")).toBe("false");
+  expect(history().querySelector('[data-vm="vm-16"]')).toBeNull();
+  expect(history().querySelectorAll('[data-vm="vm-11"]')).toHaveLength(4);
+  fireEvent.click(owner);
+  expect(
+    screen.queryByRole("region", { name: "VM resource history" }),
+  ).toBeNull();
+});
+test("all tracks share their cursor and brush", async () => {
+  await show("overview");
+  const panel = screen.getByRole("region", { name: "VM resource history" });
+  const plots = within(panel).getAllByRole("img");
+  const track = plots[2];
+  const fire = (type, x) =>
+    fireEvent(track, new MouseEvent(type, { bubbles: true, clientX: x }));
+  track.getBoundingClientRect = () => ({ left: 0, width: 400 });
+  fire("pointermove", 100);
+  const cursors = panel.querySelectorAll(".history-cursor");
+  expect(cursors).toHaveLength(4);
+  for (const c of cursors) expect(c.style.left).toBe("25%");
+  fire("pointerdown", 100);
+  fire("pointerup", 300);
+  for (const plot of plots)
+    expect(plot.querySelector("svg").getAttribute("viewBox")).toBe(
+      "0 0 120 100",
+    );
+  fireEvent.click(button("Reset zoom"));
+  for (const plot of plots)
+    expect(plot.querySelector("svg").getAttribute("viewBox")).toBe(
+      "0 0 240 100",
+    );
+});
+test("create, stop and start VM", async () => {
+  await show("machines");
+  fireEvent.click(button("Create VM"));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByPlaceholderText("e.g. web-03"), {
+    target: { value: "react-test" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Create VM" }));
+  await screen.findByText("VM created");
+  await waitFor(() => expect(location.hash).toMatch(/#vm\//));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+  expect(await screen.findByRole("button", { name: "Reboot" })).toBeTruthy();
+});
+test.each([
+  "images",
+  "networking",
+  "accounts",
+  "tokens",
+  "activity",
+  "settings",
+])("renders %s", async (page) => {
+  await show(page);
+});
+test("agent instructions include a working scoped VM lifecycle and reuse the token", async () => {
+  await show("agents");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Copy instructions" }),
+  );
+  await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
+  const prompt = navigator.clipboard.writeText.mock.calls.at(-1)[0];
+  expect(
+    document.querySelector(".instructions pre").textContent === prompt,
+  ).toBe(true);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText("Agent permissions")).toBeNull();
+  expect(prompt).toContain(
+    "API base URL: " +
+      window.location.origin.replace("://localhost:", "://127.0.0.1:"),
+  );
+  expect(prompt).toContain("sshPublicKey");
+  expect(prompt).toContain("root@<ip>");
+  expect(prompt).toContain("oliver.ts.net");
+  expect(prompt).toContain("Do not connect to its example IPs");
+  const authorization = prompt.match(/^Authorization: (Bearer \S+)$/m)[1];
+  const body = prompt.match(/^\{.*\}$/m)[0];
+  const headers = {
+    authorization,
+    "Content-Type": "application/json",
+    "Idempotency-Key": "sample",
+  };
+  const create = await request(base + "/v1/vms", {
+    method: "POST",
+    headers,
+    body,
+  });
+  expect(create.status).toBe(201);
+  const vm = await create.json();
+  expect(vm.account).toBe("oliver");
+  const commands = Array.from(
+    prompt.matchAll(/^(POST|DELETE)\s+(\/v1\/vms\/\{id\}\S*)/gm),
+  );
+  for (const suffix of ["/stop", "/start", ""]) {
+    const [, method, path] = commands.find(
+      ([, method, path]) => path === "/v1/vms/{id}" + suffix,
+    );
+    const result = await request(base + path.replace("{id}", vm.id), {
+      method,
+      headers,
+    });
+    expect(result.status).toBe(200);
+    if (suffix)
+      expect(!!(await result.json()).started).toBe(suffix === "/start");
+  }
+  expect(await (await request(base + "/v1/vms", { headers })).json()).toEqual(
+    [],
+  );
+  cleanup();
+  await show("agents");
+  await screen.findByRole("button", { name: "Copy instructions" });
+  expect(
+    document.querySelector(".instructions pre").textContent === prompt,
+  ).toBe(true);
+  cleanup();
+  await show("tokens");
+  const table = screen
+    .getByRole("heading", { name: "Agent tokens" })
+    .closest("section");
+  fireEvent.click(within(table).getByRole("button", { name: "Revoke" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Revoke agent access",
+    }),
+  );
+  await screen.findByText("Agent access revoked");
+  expect(screen.getByText("Revoked")).toBeTruthy();
+  expect((await request(base + "/v1/vms", { headers })).status).toBe(401);
+});
+test("agent history shows revoked credentials and supports named tokens", async () => {
+  await show("agents");
+  await screen.findByText("Default agent");
+  const create = async (name) => {
+    fireEvent.click(await screen.findByRole("button", { name: "New token" }));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("Token name"), {
+      target: { value: name },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Create token" }));
+    await screen.findByText(name);
+  };
+  await create("Runner A");
+  const firstText = document.querySelector(".instructions pre").textContent;
+  await create("Runner B");
+  await waitFor(() =>
+    expect(
+      document.querySelector(".instructions pre").textContent !== firstText,
+    ).toBe(true),
+  );
+  const row = screen.getByRole("row", { name: /Runner A/ });
+  fireEvent.click(within(row).getByRole("button", { name: "Use token" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".instructions pre")?.textContent === firstText,
+    ).toBe(true),
+  );
+});
+test("inspect aligned charts", async () => {
+  await show("overview");
+  fireEvent.click(button("Expand chart"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getAllByRole("img")).toHaveLength(4);
+  fireEvent.click(dialog.getByRole("button", { name: "30d" }));
+  expect(dialog.getByLabelText("Network over 30d")).toBeTruthy();
+});
+test("import image from URL and use in VM form", async () => {
+  await show("images");
+  fireEvent.click(button("Add image"));
+  const d = within(screen.getByRole("dialog"));
+  fireEvent.click(d.getByRole("button", { name: "Import" }));
+  fireEvent.change(d.getByPlaceholderText("https://example.com/image.ext4"), {
+    target: { value: "https://example.com/linux.img" },
+  });
+  fireEvent.change(d.getByPlaceholderText("e.g. devbox-v2"), {
+    target: { value: "Custom Linux" },
+  });
+  fireEvent.click(d.getByRole("button", { name: "Import image" }));
+  const card = (await screen.findByText("Custom Linux")).closest("section");
+  fireEvent.click(within(card).getByRole("button", { name: "Create VM" }));
+  expect(
+    within(screen.getByRole("dialog")).getByText("Custom Linux"),
+  ).toBeTruthy();
+});
+test("publish route to two machines and check health", async () => {
+  await show("networking");
+  fireEvent.click(button("Publish route"));
+  const d = within(screen.getByRole("dialog"));
+  fireEvent.change(d.getByDisplayValue("app.atlas.example.com"), {
+    target: { value: "test.atlas.example.com" },
+  });
+  fireEvent.click(d.getByRole("button", { name: "Add target" }));
+  fireEvent.click(d.getByRole("button", { name: "Publish route" }));
+  const route = (await screen.findByText("test.atlas.example.com")).closest(
+    "tr",
+  );
+  expect(within(route).getByText("2/2 healthy")).toBeTruthy();
+});
+test("switch account hides other users and admin controls", async () => {
+  await show("overview");
+  fireEvent.click(button("Switch account"));
+  fireEvent.click(button(/Alex Jensen/));
+  await screen.findByRole("link", { name: "design-studio" });
+  expect(screen.queryByText("web-01")).toBeNull();
+  expect(screen.queryByText("Accounts")).toBeNull();
+});

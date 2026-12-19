@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VMAN · Product specification</title>
+<style>
+:root{--ink:#172924;--body:#40534f;--muted:#60736e;--line:#dae4df;--green:#006f55;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#fcfdfb;color:var(--body);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+a{color:var(--green);text-underline-offset:3px}
+button{color:inherit;background:white;font:inherit;cursor:pointer}
+header{background:#fcfdfbf5;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar,.layout{max-width:1180px;margin:auto;padding:0 40px}
+.bar,.brand,.controls,.readout,.line{display:flex;align-items:center;gap:12px}
+.bar{height:68px;font-size:14px}
+.brand{font-weight:780;letter-spacing:-.7px;font-size:19px;text-decoration:none;color:var(--ink);gap:8px}
+.bar span{border-left:1px solid var(--line);margin-left:6px;padding-left:18px;color:var(--muted)}
+.print{margin-left:auto;display:flex;gap:7px;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;font-weight:550}
+button:hover,nav a:hover{background:#eef5f1}
+.layout{display:grid;grid-template-columns:204px minmax(0,1fr);gap:clamp(34px,6vw,84px)}
+nav{position:sticky;top:112px;align-self:start;padding:8px 0}
+small,.tag,.num,.label{font:600 11px/1.5 var(--mono);letter-spacing:1.35px;text-transform:uppercase;color:var(--green)}
+nav small{display:block;color:var(--muted);margin:0 0 17px 12px}
+nav a{display:flex;gap:14px;align-items:center;padding:9px 12px;font-size:14px;text-decoration:none;color:var(--body);border-radius:7px;margin:2px 0}
+nav a b{font:12px var(--mono);color:#72867e}
+nav a[aria-current]{background:#e2f4eb;color:#006047;font-weight:600}
+nav a[aria-current] b{color:inherit}
+main{min-width:0;padding:16px 0 90px}
+section{padding:34px 0;scroll-margin-top:68px;border-top:1px solid var(--line)}
+#overview{border:0;display:grid;grid-template-columns:1.6fr 1fr;align-items:center;gap:12px;padding:24px 0 30px}
+h1,h2,h3,strong{color:var(--ink)}
+h1{font-size:clamp(64px,7vw,91px);letter-spacing:-.07em;line-height:1;margin:13px 0 15px;font-weight:740}
+h2{font-size:29px;letter-spacing:-1.1px;line-height:1.2;margin:0 0 16px;display:flex;align-items:center;gap:14px}
+.num{font-size:13px;letter-spacing:.5px}
+p{margin:0 0 13px}p:last-child{margin-bottom:0}
+#overview p{font-size:19px;line-height:1.55;letter-spacing:-.25px;max-width:470px}
+#overview svg{width:100%;height:auto}
+#dashboard{border:0;padding-top:5px}
+figure{margin:20px 0 22px;padding:22px 24px 16px;background:#fff;border:1px solid #d5e0dc;border-radius:15px;box-shadow:0 6px 20px #17382706,0 1px 3px #17382705}
+.controls,.readout{justify-content:space-between;flex-wrap:wrap}
+.controls strong{font-size:15px}
+.controls div{display:flex;border:1px solid var(--line);padding:3px;border-radius:8px}
+.controls button{font:12px var(--mono);border:none;border-radius:5px;padding:6px 11px}
+.controls button[aria-pressed=true]{background:#dff5eb;color:#00674d;font-weight:700}
+.readout{margin:6px 0 10px;font-size:13px;color:var(--muted);gap:6px;font-variant-numeric:tabular-nums}
+.readout strong{font-size:29px;letter-spacing:-1px;margin-right:5px}
+#stamp{font:12px var(--mono)}
+.plot{position:relative;margin:0 6px 0 36px;height:154px}
+#chart{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y}
+.axis,.times{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--muted)}
+.axis{position:absolute;right:calc(100% + 9px);height:calc(100% + 12px);top:-6px;flex-direction:column;text-align:right}
+.times{margin:9px 0 16px 33px}
+figcaption{font-size:12px;color:var(--muted);display:flex;gap:10px;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px}
+code,pre{font:14px/1.6 var(--mono)}
+code{background:#eaf1ed;border-radius:4px;padding:2px 4px;color:#214239}
+pre{margin:14px 0 20px;background:#142b27;color:#e0fff3;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:18px 22px}
+pre b{color:#69e0b3}
+ul,ol{padding-left:22px;margin:10px 0 0}
+li{padding-left:4px;margin:6px 0}
+li::marker{color:var(--green)}
+table{border-collapse:collapse;width:100%;margin:18px 0;font-size:15px}
+td,th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{color:var(--muted);font-size:13px;background:#f1f5f2}
+.track{display:flex;height:13px;border-radius:4px;overflow:hidden;margin:22px 0 8px}
+.track div:nth-child(1){width:6.25%;background:#a5b6b1}
+.track div:nth-child(2){width:12.5%;background:#345967}
+.track div:nth-child(3){width:81.25%;background:#2baf88}
+.line{flex-wrap:wrap;gap:7px 20px;font-size:13px;margin-bottom:12px}
+.line span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;background:#a5b6b1;margin-right:5px}
+.line span:nth-child(2):before{background:#345967}
+.line span:nth-child(3):before{background:#2baf88}
+@media(max-width:850px){
+.bar,.layout{padding:0 22px}.layout{display:block}nav{position:static;display:flex;overflow:auto;gap:4px;padding:10px 0;white-space:nowrap}nav small,nav a b{display:none}nav a{font-size:13px;padding:6px 10px}main{padding-top:0}}
+@media(max-width:580px){
+.bar,.layout{padding:0 17px}.bar{height:56px;gap:6px}.bar span{font-size:12px;padding-left:10px}.print{padding:7px}.print svg{display:none}
+#overview{grid-template-columns:1fr;padding:20px 0 32px;position:relative}#overview svg{position:absolute;right:0;top:4px;width:29%;max-width:139px}#overview p{font-size:17px}
+h1{font-size:54px;margin-bottom:23px}h2{font-size:25px}section{padding:28px 0}
+figure{padding:14px 12px}.controls{gap:6px}.controls button{padding:6px 8px}.plot{height:125px}.readout strong{font-size:24px}figcaption{flex-wrap:wrap;gap:2px 12px}
+td,th{padding:8px 5px}td code{font-size:12px}table{table-layout:fixed}pre{font-size:12px;padding:14px}}
+@media print{
+nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-size:11pt;background:white}main{padding:0}section{padding:18px 0}h2{break-after:avoid}figure,pre,table,#overview{break-inside:avoid}*{print-color-adjust:exact}pre{color:#132a22;background:#f0f3f2}pre b{color:var(--green)}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+<a class="brand" href="#overview"><svg width="29" height="28" viewBox="0 0 29 28" aria-hidden="true"><path fill="#00785c" d="M0 3h7l8 14 8-14h6L15 27z"/><path fill="#39bb90" d="M10 3h10l-5 9z"/></svg>VMAN</a>
+<span>Product specification</span>
+<button class="print" onclick="window.print()"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" style="stroke-width:1.3" aria-hidden="true"><path d="M4 5V1h8v4M4 12H1V5h14v7h-3M4 9h8v6H4zM11 7h2"/></svg>Print</button>
+</div></header>
+<div class="layout">
+<nav aria-label="Contents">
+<small>Contents</small>
+<a href="#overview"><b>01</b>Overview</a>
+<a href="#dashboard"><b>02</b>Dashboard</a>
+<a href="#access"><b>03</b>Server &amp; accounts</a>
+<a href="#capacity"><b>04</b>Capacity</a>
+<a href="#lifecycle"><b>05</b>VM lifecycle</a>
+<a href="#network"><b>06</b>Networking</a>
+<a href="#test"><b>07</b>Acceptance test</a>
+<a href="#later"><b>08</b>More servers</a>
+<a href="#runtime"><b>09</b>Implementation</a>
+</nav>
+<main>
+<section id="overview">
+<div>
+<div class="tag">01 &nbsp; / &nbsp; Draft spec</div>
+<h1>VMAN</h1>
+<p>Share a Linux server, launch Firecracker VMs from a browser or API, and reach each machine on your own Tailscale network.</p>
+</div>
+<svg viewBox="0 0 310 235" role="img" aria-label="Three stacked server modules">
+<defs>
+<pattern id="dots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#c5d8d0"/></pattern>
+<linearGradient id="top" x2="1" y2="1"><stop stop-color="#f8fffc"/><stop offset="1" stop-color="#c1efde"/></linearGradient>
+<g id="blade" stroke="#1b5043" stroke-width="1.5" stroke-linejoin="round">
+<path fill="url(#top)" d="M55 54 152 6 255 54 158 103Z"/>
+<path fill="#91dabc" d="M55 54 158 103V128L55 79Z"/>
+<path fill="#225c4f" d="M158 103 255 54V79L158 128Z"/>
+<path d="M67 68l24 11m-24-6 24 11m40 14 7 3m4 2 7 3" stroke-width="3"/>
+<path d="M173 102v12m5-15v12m5-14v12m5-15v12m5-14v12m5-15v12m5-14v12" stroke="#123b33" stroke-width="2.5"/>
+<g fill="#7dffc2" stroke="none"><circle cx="236" cy="76" r="2.5"/><circle cx="245" cy="72" r="2.5"/></g>
+</g></defs>
+<path fill="url(#dots)" d="M0 0h310v235H0z"/>
+<path fill="#cce9dc" d="M48 171 150 122 262 171 158 224Z"/>
+<path d="m8 98 32 16v47l115 56 113-56v-46l34-17M45 46 153 0l111 48" stroke="#59a88c" stroke-dasharray="4 4" fill="none"/>
+<g transform="translate(0 11)"><use href="#blade" y="76"/><use href="#blade" y="38"/><use href="#blade"/></g>
+<path fill="#118362" d="m125 60 11-5 26 4-9-13 11-5 15 26-10 5Z"/>
+</svg>
+</section>
+<section id="dashboard">
+<h2><span class="num">02</span>Dashboard</h2>
+<p>Stack four charts vertically on the overview for CPU, memory, storage and network traffic. Align their time axes and stack one area per VM, using the same color for that VM throughout. Show disk I/O on the VM detail page.</p>
+<figure>
+<div class="controls"><strong>CPU usage</strong><div role="group" aria-label="Time range">
+<button aria-pressed="false">1h</button><button aria-pressed="true">24h</button><button aria-pressed="false">7d</button><button aria-pressed="false">30d</button>
+</div></div>
+<div class="readout"><div><strong id="percent">—</strong><span id="cores"></span></div><span id="stamp"></span></div>
+<div class="plot">
+<div class="axis"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+<svg id="chart" viewBox="0 0 800 160" preserveAspectRatio="none" role="img" aria-label="Illustrative CPU history for a 64-core server">
+<defs><linearGradient id="fade" x1="0" x2="0" y2="1"><stop stop-color="#10b981" stop-opacity=".32"/><stop offset="1" stop-color="#10b981" stop-opacity=".025"/></linearGradient></defs>
+<path d="M0 0H800M0 40H800M0 80H800M0 120H800M0 160H800" stroke="#d9e5e0" fill="none"/>
+<path id="area" fill="url(#fade)"/><path id="trace" stroke="#008568" stroke-width="2" vector-effect="non-scaling-stroke" fill="none" stroke-linejoin="round"/>
+<path id="cursor" stroke="#428c7a" stroke-dasharray="3 3"/><circle id="point" r="5" fill="#008568" stroke="white" stroke-width="2"/>
+</svg></div>
+<div class="times" id="times"></div>
+<figcaption><span>Dashboard preview · Sample data</span><span>64 physical cores</span></figcaption>
+</figure>
+<ul>
+<li>Show usage, allocations and limits together. Distinguish physical cores from allocated vCPUs.</li>
+<li>Synchronize hover across charts, support drag to zoom and mark starts, stops and reboots. Retain 30 days locally and preserve peaks when summarizing older samples.</li>
+<li>Give each VM a sparkline. Open it for detailed charts, its SSH command and public routes. Users see their own account and VMs. The owner can also view the server by account.</li>
+</ul>
+</section>
+<section id="access">
+<h2><span class="num">03</span>Server &amp; accounts</h2>
+<p>Build VMAN in Go and distribute it as a single <code>vman</code> executable for Linux with KVM.</p>
+<p>The server owner <a href="https://tailscale.com/docs/features/sharing">shares the server</a> with invited Tailscale users and allows access only to VMAN’s HTTPS port. The dashboard and API listen only on Tailscale. VMAN maps invited identities to accounts and issues revocable tokens for scripts.</p>
+<p>Each user adds an SSH public key and connects their own tailnet once with a <a href="https://tailscale.com/docs/features/oauth-clients">scoped OAuth client</a>. Each new VM joins that tailnet with a single-use key. Long-lived provider credentials stay on the trusted host.</p>
+<p>The first visit to Agent access creates one token per account. Users can list, select, create and revoke agent tokens. Each lasts one year and controls only VMs it creates.</p>
+<p>For SSH, pass the agent’s public key as <code>sshPublicKey</code> on VM creation. Install it only in that guest. The agent keeps its private key and connects as root to the returned <code>ip</code> over the tailnet on TCP port 22. Revoking API access leaves SSH keys in place.</p>
+</section>
+<section id="capacity">
+<h2><span class="num">04</span>Capacity</h2>
+<p>The owner sets aside host resources, then assigns each account a limit and policy for each of CPU, RAM and disk.</p>
+<p><strong>Reserved</strong> capacity stays available to the account even when idle. <strong>Shared</strong> capacity is available up to the account limit while the pool has room. Combined limits can exceed the pool.</p>
+<div class="track" aria-hidden="true"><div>&nbsp;</div><div>&nbsp;</div><div>&nbsp;</div></div>
+<div class="line"><span>4 host cores</span><span>8 reserved</span><span>52 shared</span></div>
+<p>On this 64-core server, 2× CPU overcommit allows up to <strong>104 active shared vCPUs</strong>. Keep RAM and disk within physical capacity.</p>
+</section>
+<section id="lifecycle">
+<h2><span class="num">05</span>VM lifecycle</h2>
+<p>The dashboard and scripts use the same API. This request starts a two-hour Debian VM.</p>
+<pre><b>POST</b> /v1/vms
+
+{
+  "name": "build", "image": "debian-stable",
+  "vcpus": 2, "ramGiB": 4, "diskGiB": 30,
+  "ttl": "2h"
+}</pre>
+<ul>
+<li><strong>Create.</strong> Check and reserve resources atomically on create and start. Return the VM ID or explain the shortfall. Retrying with the same idempotency key returns the original ID.</li>
+<li><strong>Images.</strong> Verify and cache Debian stable and Ubuntu LTS once per version per host. Give every VM a private writable disk and unique SSH host keys.</li>
+<li><strong>List or inspect.</strong> Show boot status, tailnet enrollment, errors and a copyable SSH command.</li>
+<li><strong>Stop, start or reboot.</strong> Keep disk and identity. Stop releases CPU and RAM. A restart can fail if shared capacity is exhausted.</li>
+<li><strong>Delete or expire.</strong> Remove the VM, disk, tailnet device and route memberships. Omit <code>ttl</code> to keep a VM indefinitely. After host reboot, process expirations before restarting previously running VMs.</li>
+</ul>
+</section>
+<section id="network">
+<h2><span class="num">06</span>Networking</h2>
+<p>VMs start private. Use the <a href="https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md">Firecracker jailer</a>, resource limits and host firewall rules. Allow outbound internet and block direct guest access to the host, LAN, metadata services and other guests. Tailnet policy governs private access.</p>
+<p>Each account can connect its own Cloudflare domains and publish HTTPS routes through <a href="https://developers.cloudflare.com/tunnel/get-started/">Cloudflare Tunnel</a>. Restrict each connector to its account’s proxy listener. Match the hostname and longest path prefix, then distribute requests round-robin across that account’s healthy targets.</p>
+<table><thead><tr><th>Public route</th><th>VM targets</th></tr></thead><tbody>
+<tr><td><code>app.example.com/</code></td><td><code>web1:8080</code>, <code>web2:8080</code></td></tr>
+<tr><td><code>app.example.com/api</code></td><td><code>api:3000</code></td></tr>
+</tbody></table>
+<p>Skip stopped or unhealthy targets. Return HTTP 503 when none are available. Unpublish removes the route without stopping the VMs.</p>
+</section>
+<section id="test">
+<h2><span class="num">07</span>Acceptance test</h2>
+<ol>
+<li>Two accounts launch VMs from one cached image. Each can SSH only to its own VMs over its own tailnet.</li>
+<li>Fill the shared pool. A reserved VM can still start.</li>
+<li>Generate a CPU spike. It appears on the VM, account and server charts.</li>
+<li>Stop <code>web1</code>. Verify <code>web2</code> takes all web traffic while <code>/api</code> still reaches <code>api</code>.</li>
+</ol>
+</section>
+<section id="later">
+<h2><span class="num">08</span>More servers</h2>
+<p>Start with one host. Later, run the same binary on additional servers and manage them from one dashboard. Each server retains its owner, quotas and local disks.</p>
+</section>
+<section id="runtime">
+<h2><span class="num">09</span>Implementation</h2>
+<p>VMAN embeds the dashboard, JSON API and SQLite store. It handles metrics, routing and load balancing in Go.</p>
+<p>Bundle versioned copies of Firecracker, its jailer and <code>cloudflared</code>. Extract each helper on first use and supervise it as a separate process. Isolate each Cloudflare connector by account.</p>
+</section>
+</main></div>
+<script>
+const byId=id=>document.getElementById(id);
+const buttons=Array.from(document.querySelectorAll('.controls button'));
+const chart=byId('chart');
+const periods=[60,1440,10080,43200];
+let data=[],duration,drag=null,lo=0,hi=240;
+function ago(m){
+  if(m<0.5)return 'Now';
+  return m>=1440?(m/1440).toFixed(1).replace(/\.0$/,'')+'d ago':m>=60?(m/60).toFixed(1).replace(/\.0$/,'')+'h ago':Math.round(m)+'m ago';
+}
+function inspect(i){
+  const v=data[i],x=(i-lo)*800/(hi-lo),y=160-v*1.6;
+  byId('percent').textContent=v.toFixed(1)+'%';
+  byId('cores').textContent=(v*.64).toFixed(1)+' / 64 cores';
+  byId('stamp').textContent=ago(duration*(240-i)/240);
+  byId('cursor').setAttribute('d','M'+x+' 0V160');
+  byId('point').setAttribute('cx',x);
+  byId('point').setAttribute('cy',y);
+}
+function draw(){
+  const path=data.slice(lo,hi+1).map((v,i)=>(i?'L':'M')+(800*i/(hi-lo)).toFixed(2)+' '+(160-1.6*v).toFixed(2)).join('');
+  byId('area').setAttribute('d',path+'L800 160H0Z');
+  byId('trace').setAttribute('d',path);
+  byId('times').innerHTML=[0,1,2,3,4].map(t=>'<span>'+ago(duration*(240-lo-t*(hi-lo)/4)/240).replace(' ago','')+'</span>').join('');
+  inspect(hi);
+}
+function selectRange(k){
+  lo=0;hi=240;duration=periods[k];
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===k?'true':'false'));
+  let seed=341+k;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  data=Array.from({length:241},(_,i)=>{
+    const pulse=(at,w)=>Math.exp(-(((i-at)/w)**2));
+    return Math.max(4,Math.min(97,23+5*Math.sin(i/8+k)+3*Math.sin(i/3)+10*rand()+31*pulse(42+k*7,12)+53*pulse(97-k*9,4)+18*pulse(121,15)+43*pulse(171+k*3,19)+23*pulse(222,9)+rand()**12*17));
+  });
+  draw();
+}
+function indexOfPoint(e){
+  const r=chart.getBoundingClientRect();
+  return Math.max(lo,Math.min(hi,Math.round(lo+(e.clientX-r.left)*(hi-lo)/r.width)));
+}
+buttons.forEach((b,i)=>b.onclick=()=>selectRange(i));
+chart.onpointermove=e=>inspect(indexOfPoint(e));
+chart.onpointerleave=()=>inspect(hi);
+chart.onpointerdown=e=>{drag=indexOfPoint(e);chart.setPointerCapture(e.pointerId);inspect(drag)};
+chart.onpointercancel=()=>{drag=null};
+chart.onpointerup=e=>{
+  const end=indexOfPoint(e);
+  if(drag!==null&&Math.abs(end-drag)>=16){
+    lo=Math.min(drag,end);hi=Math.max(drag,end);draw();
+  }
+  drag=null;
+};
+selectRange(1);
+const links=Array.from(document.querySelectorAll('nav a'));
+function markSection(){
+  let current=links[0];
+  for(const a of links)if(byId(a.hash.slice(1)).getBoundingClientRect().top<=112)current=a;
+  if(window.scrollY+innerHeight>=document.documentElement.scrollHeight-3)current=links.at(-1);
+  for(const a of links)if(a===current)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');
+}
+window.addEventListener('scroll',markSection,{passive:true});
+markSection();
+</script>
+</body>
+</html>
