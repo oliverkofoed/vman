@@ -113,7 +113,7 @@ export default function Performance({ vm, account }) {
   const who = account || (!admin ? actor : null);
   const list = vm ? [vm] : vms.filter((v) => !who || v.account === who.id);
   const caps = resources.map((k, i) =>
-    vm ? vm[k] : who ? who[k] : hardware[i],
+    vm ? vm[k] : who ? who[k] : (data.hardware || hardware)[i],
   );
   const used = resources.map((k) => (vm ? vm[k] : total(list, k)));
   const usage = caps.map((cap, i) => (100 * used[i]) / cap);

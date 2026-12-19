@@ -79,6 +79,20 @@ function AccountsFilter({ value, set }) {
   );
 }
 function Status({ vm }) {
+  if (vm.phase)
+    return (
+      <Badge
+        tone={
+          vm.phase === "running"
+            ? "ok"
+            : vm.phase === "failed"
+              ? "error"
+              : "muted"
+        }
+      >
+        {vm.phase[0].toUpperCase() + vm.phase.slice(1)}
+      </Badge>
+    );
   return (
     <Badge tone={vm.started ? "ok" : "muted"}>
       {vm.started ? "Running" : "Stopped"}
@@ -108,9 +122,11 @@ export function MachineMenu({ vm }) {
       )}
       {actor.id === vm.account && (
         <>
-          <Item icon={Camera} onClick={() => open("add-image", { vm })}>
-            Create image
-          </Item>
+          {(!vm.phase || vm.phase === "stopped") && (
+            <Item icon={Camera} onClick={() => open("add-image", { vm })}>
+              Create image
+            </Item>
+          )}
           <Item icon={Globe} onClick={() => open("route", { vm })}>
             Publish route
           </Item>
@@ -165,7 +181,13 @@ function MachinesTable({ list, compact = false }) {
                   <a className="name" href={"#vm/" + v.id}>
                     {v.name}
                   </a>
-                  <small className="mono">{tail ? v.ip : "No tailnet"}</small>
+                  <small className="mono">
+                    {v.privateIp
+                      ? v.ip || v.privateIp
+                      : tail
+                        ? v.ip
+                        : "No tailnet"}
+                  </small>
                 </div>
               </div>
             </td>
@@ -246,26 +268,31 @@ export function Overview() {
   );
 }
 export function Machines({ id }) {
-  const { vms } = useApp();
+  const { vms, data } = useApp();
   const [q, setQ] = useState(""),
     [status, setStatus] = useState("All statuses"),
     [acct, setAcct] = useState(id || "");
   const filtered = vms.filter(
     (v) =>
       (!acct || v.account === acct) &&
-      [v.name, v.image, v.ip]
+      [v.name, v.image, v.ip, v.privateIp]
         .join(" ")
         .toLowerCase()
         .includes(q.toLowerCase()) &&
-      (status === "All statuses" || !!v.started === (status === "Running")),
+      (status === "All statuses" ||
+        (v.phase
+          ? v.phase === status.toLowerCase()
+          : !!v.started === (status === "Running"))),
   );
   return (
     <Page
       title="Virtual machines"
       subtitle={
-        vms.filter((v) => v.started).length +
+        vms.filter((v) => (v.phase ? v.phase === "running" : v.started))
+          .length +
         " running · " +
-        vms.filter((v) => !v.started).length +
+        vms.filter((v) => (v.phase ? v.phase === "stopped" : !v.started))
+          .length +
         " stopped"
       }
       actions={<Create />}
@@ -275,7 +302,14 @@ export function Machines({ id }) {
           <SearchBox placeholder="Search machines" value={q} set={setQ} />
           <AccountsFilter value={acct} set={setAcct} />
           <Select label="Status" value={status} onChange={setStatus}>
-            {["All statuses", "Running", "Stopped"].map((t) => (
+            {[
+              "All statuses",
+              "Running",
+              "Stopped",
+              ...(data.actor
+                ? ["Starting", "Stopping", "Rebooting", "Deleting", "Failed"]
+                : []),
+            ].map((t) => (
               <option key={t}>{t}</option>
             ))}
           </Select>
@@ -333,6 +367,9 @@ export function Machine({ id }) {
             ["Account", who.name],
             ["Uptime", vm.started ? duration(now - vm.started) : "Stopped"],
             ["Expires", vm.expires ? time(vm.expires) : "Never"],
+            ...(vm.privateIp
+              ? [["Private network", vm.name + ".vman · " + vm.privateIp]]
+              : []),
           ].map(([k, v]) => (
             <div key={k}>
               <small>{k}</small>
@@ -342,7 +379,9 @@ export function Machine({ id }) {
         </div>
         <div className="command">
           <OS os="Tailscale" size={18} />
-          {!who.tail ? (
+          {vm.phase && who.tail && vm.started && !vm.ip ? (
+            "Waiting for Tailscale"
+          ) : !who.tail ? (
             "Connect a tailnet in Settings"
           ) : !vm.started ? (
             "Offline · " + vm.ip
@@ -359,9 +398,17 @@ export function Machine({ id }) {
             </>
           )}
         </div>
+        {vm.problem && <div className="error-box">{vm.problem}</div>}
+        {vm.hostKey && (
+          <div className="command">
+            <code>SSH host key · {vm.hostKey}</code>
+            <CopyButton text={vm.hostKey} />
+          </div>
+        )}
         {vm.sshKeyFingerprint && (
           <small className="mono" style={{ overflowWrap: "anywhere" }}>
-            Agent public key · {vm.sshKeyFingerprint} · Simulated SSH setup
+            Agent public key · {vm.sshKeyFingerprint}
+            {!data.actor && " · Simulated SSH setup"}
           </small>
         )}
       </Panel>
@@ -491,7 +538,7 @@ export function Images() {
   );
 }
 function RouteRows({ routes }) {
-  const { vms, open, actor } = useApp();
+  const { vms, open, actor, data } = useApp();
   return (
     <Table
       cols={["Public route", "Targets", "Health", ""]}
@@ -501,8 +548,12 @@ function RouteRows({ routes }) {
         const targets = r.targets.map((t) => ({
           ...vms.find((v) => v.id === t.vm),
           port: t.port,
+          up: data.actor
+            ? data.health[t.vm + ":" + t.port] &&
+              vms.some((v) => v.id === t.vm && v.phase === "running")
+            : vms.find((v) => v.id === t.vm)?.started,
         }));
-        const healthy = targets.filter((t) => t.started).length;
+        const healthy = targets.filter((t) => t.up).length;
         return (
           <tr key={r.id}>
             <td>
@@ -518,7 +569,7 @@ function RouteRows({ routes }) {
             <td>
               {targets.map((t) => (
                 <a key={t.id} className="target" href={"#vm/" + t.id}>
-                  <i className={t.started ? "online" : "offline"} />
+                  <i className={t.up ? "online" : "offline"} />
                   {t.name}:{t.port}
                 </a>
               ))}
@@ -672,15 +723,27 @@ export function Accounts() {
                 0,
               ),
               res = data.reserve[k],
-              pool = (hardware[i] - held - res) * (i ? 1 : data.factor);
+              pool =
+                ((data.hardware || hardware)[i] - held - res) *
+                (i ? 1 : data.factor);
             return (
               <div key={k}>
                 <strong>
-                  {hardware[i]} {["cores", "GiB RAM", "GiB disk"][i]}
+                  {(data.hardware || hardware)[i]}{" "}
+                  {["cores", "GiB RAM", "GiB disk"][i]}
                 </strong>
                 <div className="track">
-                  <span style={{ width: (100 * res) / hardware[i] + "%" }} />
-                  <span style={{ width: (100 * held) / hardware[i] + "%" }} />
+                  <span
+                    style={{
+                      width: (100 * res) / (data.hardware || hardware)[i] + "%",
+                    }}
+                  />
+                  <span
+                    style={{
+                      width:
+                        (100 * held) / (data.hardware || hardware)[i] + "%",
+                    }}
+                  />
                 </div>
                 <small>
                   {res} host · {held} reserved · {pool} shared{" "}
@@ -821,7 +884,10 @@ export function Tokens() {
                     {t.name}
                   </span>
                 </td>
-                <td className="mono">vman_demo_{t.id}••••</td>
+                <td className="mono">
+                  {data.actor ? "vman_" : "vman_demo_"}
+                  {t.id}••••
+                </td>
                 <td>{time(t.created)}</td>
                 <td>
                   <Button
@@ -845,8 +911,8 @@ export function Tokens() {
           <CopyButton text={example} />
         </div>
         <p>
-          New tokens can manage this account’s simulated VMs. Use Agent access
-          for narrower permissions.
+          New tokens can manage this account’s {data.actor ? "" : "simulated "}
+          VMs. Use Agent access for narrower permissions.
         </p>
       </Panel>
     </Page>
@@ -857,6 +923,13 @@ export function Settings() {
   return (
     <Page title="Settings">
       <Panel title="Private network">
+        {data.actor && (
+          <div className="list-row">
+            VMs in this account can reach each other over TCP and UDP using
+            &lt;name&gt;.vman or their private IPs. Other accounts use separate
+            networks.
+          </div>
+        )}
         <div className="list-row">
           <OS os="Tailscale" />
           <div>
@@ -912,34 +985,39 @@ export function Settings() {
             <div>
               <strong>{data.host}</strong>
               <small>
-                64 cores · 512 GiB RAM · 8 TiB SSD · {data.factor}× shared CPU
+                {(data.hardware || hardware)[0]} cores ·{" "}
+                {(data.hardware || hardware)[1]} GiB RAM ·{" "}
+                {space((data.hardware || hardware)[2])} · {data.factor}× shared
+                CPU
               </small>
             </div>
             <Button onClick={() => open("host")}>Configure</Button>
           </div>
         </Panel>
       )}
-      <Panel title="Local preview">
-        <div className="list-row">
-          <div>
-            <strong>Simulated infrastructure</strong>
-            <small>
-              No real VMs, network changes, invitations or credentials. Tokens
-              reset on server restart.
-            </small>
+      {!data.actor && (
+        <Panel title="Local preview">
+          <div className="list-row">
+            <div>
+              <strong>Simulated infrastructure</strong>
+              <small>
+                No real VMs, network changes, invitations or credentials. Tokens
+                reset on server restart.
+              </small>
+            </div>
+            {admin && (
+              <Button
+                variant="danger-text"
+                onClick={() =>
+                  open("confirm", { op: "reset", name: "preview data" })
+                }
+              >
+                Reset demo
+              </Button>
+            )}
           </div>
-          {admin && (
-            <Button
-              variant="danger-text"
-              onClick={() =>
-                open("confirm", { op: "reset", name: "preview data" })
-              }
-            >
-              Reset demo
-            </Button>
-          )}
-        </div>
-      </Panel>
+        </Panel>
+      )}
     </Page>
   );
 }

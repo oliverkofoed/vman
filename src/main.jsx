@@ -131,34 +131,50 @@ function Sidebar({ page, collapse }) {
         ))}
       </nav>
       <div className="sidebar-bottom">
-        <a href="#settings" className="demo-label" title="Local mock server">
-          <FlaskConical size={15} />
-          Preview mode
-        </a>
-        <Menu
-          className="profile"
-          label="Switch account"
-          align="above left"
-          trigger={
-            <>
-              <Avatar name={actor.name} />
-              <span className="profile-name">
-                {actor.name}
-                <small>{admin ? "Server owner" : "Member"}</small>
-              </span>
-              <ChevronsUpDown size={15} />
-            </>
-          }
-        >
-          <div className="menu-label">Preview as</div>
-          {data.accounts.map((a) => (
-            <Item key={a.id} onClick={() => switchActor(a.id)}>
-              <Avatar name={a.name} />
-              {a.name}
-              {a.id === actor.id && <Check size={14} />}
-            </Item>
-          ))}
-        </Menu>
+        {data.actor ? (
+          <a href="#settings" className="profile">
+            <Avatar name={actor.name} />
+            <span className="profile-name">
+              {actor.name}
+              <small>{admin ? "Server owner" : "Member"}</small>
+            </span>
+          </a>
+        ) : (
+          <>
+            <a
+              href="#settings"
+              className="demo-label"
+              title="Local mock server"
+            >
+              <FlaskConical size={15} />
+              Preview mode
+            </a>
+            <Menu
+              className="profile"
+              label="Switch account"
+              align="above left"
+              trigger={
+                <>
+                  <Avatar name={actor.name} />
+                  <span className="profile-name">
+                    {actor.name}
+                    <small>{admin ? "Server owner" : "Member"}</small>
+                  </span>
+                  <ChevronsUpDown size={15} />
+                </>
+              }
+            >
+              <div className="menu-label">Preview as</div>
+              {data.accounts.map((a) => (
+                <Item key={a.id} onClick={() => switchActor(a.id)}>
+                  <Avatar name={a.name} />
+                  {a.name}
+                  {a.id === actor.id && <Check size={14} />}
+                </Item>
+              ))}
+            </Menu>
+          </>
+        )}
       </div>
     </aside>
   );
@@ -288,17 +304,23 @@ export function App() {
     const n = ++counter.current;
     try {
       const res = await fetch("/v1/state", {
-        headers: { "X-VMAN-Preview": "1" },
+        headers: { "X-VMAN": "1" },
       });
-      if (!res.ok) throw Error();
+      if (!res.ok) throw Error((await res.json()).error);
       const state = await res.json();
       if (counter.current === n) {
+        if (state.actor)
+          state.vms = state.vms.map((vm) => ({
+            ...vm,
+            history: state.history?.[vm.id] || {},
+          }));
         replace(state);
         setOffline(false);
         tick(Math.floor(Date.now() / 1000));
       }
-    } catch {
-      if (n === counter.current) setOffline(true);
+    } catch (err) {
+      if (n === counter.current)
+        setOffline(err.message || "Cannot reach VMAN.");
     }
   }
   useEffect(() => {
@@ -342,7 +364,7 @@ export function App() {
       <div className="loading">
         {offline ? (
           <>
-            <p>Cannot reach the VMAN preview.</p>
+            <p>{offline}</p>
             <Button onClick={refresh}>Retry</Button>
           </>
         ) : (
@@ -351,8 +373,8 @@ export function App() {
       </div>
     );
   const accountById = (id) => data.accounts.find((a) => a.id === id);
-  const actor = accountById(acting) || data.accounts[0],
-    admin = actor.id === "oliver";
+  const actor = accountById(data.actor || acting) || data.accounts[0],
+    admin = data.actor ? data.admin : actor.id === "oliver";
   const vms = data.vms.filter((v) => admin || v.account === actor.id);
   const images = data.images.filter((i) => !i.owner || i.owner === actor.id);
   const events = data.events.filter((e) => admin || e.account === actor.id);
@@ -365,15 +387,26 @@ export function App() {
   document.title = (vm?.name || page.title) + " · VMAN";
   async function run(op, args = {}, key) {
     try {
-      const res = await fetch("/v1/action", {
-        method: "POST",
-        headers: {
-          "X-VMAN-Preview": "1",
-          "Content-Type": "application/json",
-          ...(key ? { "Idempotency-Key": key } : {}),
-        },
-        body: JSON.stringify({ op, actor: actor.id, ...args }),
-      });
+      const upload = data.actor && op === "import" && args.file;
+      const res = upload
+        ? await fetch(
+            "/v1/upload?" +
+              new URLSearchParams({
+                name: args.name,
+                sha256: args.sha256,
+                public: args.public,
+              }),
+            { method: "POST", headers: { "X-VMAN": "1" }, body: args.file },
+          )
+        : await fetch("/v1/action", {
+            method: "POST",
+            headers: {
+              "X-VMAN": "1",
+              "Content-Type": "application/json",
+              ...(key ? { "Idempotency-Key": key } : {}),
+            },
+            body: JSON.stringify({ op, actor: actor.id, ...args }),
+          });
       const result = await res.json();
       if (!res.ok) throw Error(result.error || "Unable to complete action");
       await refresh();
@@ -381,7 +414,12 @@ export function App() {
       if (op === "token") open("secret", { secret: result });
       else {
         close();
-        notify(messages[op] || "Changes saved");
+        notify(
+          data.actor &&
+            ["create", "start", "stop", "reboot", "delete"].includes(op)
+            ? "VM request accepted"
+            : messages[op] || "Changes saved",
+        );
       }
       if (op === "delete" && name === "vm") location.hash = "machines";
       return result;
@@ -436,6 +474,11 @@ export function App() {
           <main key={route + actor.id}>
             {offline && (
               <div className="error-box">Connection lost. Retrying…</div>
+            )}
+            {data.unavailable && (
+              <div role="alert" className="error-box">
+                VM launch unavailable · {data.unavailable}
+              </div>
             )}
             <Page id={id} />
           </main>

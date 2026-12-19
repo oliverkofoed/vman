@@ -4,3 +4,4 @@ vman
 .DS_Store
 
 .build/
+static/runtime/

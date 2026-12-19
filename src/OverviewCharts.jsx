@@ -70,7 +70,7 @@ function band({ bottom, top }, limit) {
 }
 
 function OverviewCharts({ machines, account }) {
-  const { now, events, actor, admin } = useApp();
+  const { now, events, actor, admin, data } = useApp();
   const scope = account || (!admin ? actor : null);
   const [range, setRange] = useState("24h");
   const [zoom, setZoom] = useState(null);
@@ -237,7 +237,9 @@ function OverviewCharts({ machines, account }) {
             const { layers, total: totals, limit } = rows[i];
             const current = layers.find((l) => l.vm === focus);
             const value = current ? current.values[index] : totals[index];
-            const cap = scope ? scope[resources[i]] : hardware[i];
+            const cap = scope
+              ? scope[resources[i]]
+              : (data.hardware || hardware)[i];
             const allocated = i < 3 ? total(machines, resources[i]) : null;
             const scaleUnit = unit === "GiB" && limit >= 1024 ? 1024 : 1;
             const unitText = scaleUnit === 1024 ? "TiB" : unit;

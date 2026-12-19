@@ -47,7 +47,7 @@ The dashboard uses the same API as scripts. For example, `POST /v1/vms` creates 
 
 ## Networking
 
-Use the [Firecracker jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md), resource limits and host firewall rules. Allow outbound internet. Block direct guest access to the host, LAN, metadata services and other guests. Tailnet policy controls private access.
+Use the [Firecracker jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md), resource limits and an isolated network namespace per VM. Allow public IPv4 TCP and UDP. Block direct guest access to the host, LAN, metadata services and other accounts. VMs within one account reach each other through private IPs and names such as `web1.vman`. Tailnet policy controls access from other devices.
 
 VMs are private by default. Each account can connect its own Cloudflare domains and publish HTTPS routes through [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/). Restrict each connector to its account's proxy listener. VMAN matches hostname and longest path prefix, then balances requests round-robin across healthy targets belonging to that account.
 

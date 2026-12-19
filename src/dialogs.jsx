@@ -103,6 +103,7 @@ function Form({ children, submit, label, danger, disabled }) {
 const sizes = (f) =>
   Object.fromEntries(resources.map((k) => [k, Number(f[k])]));
 function Sizing({ initial, host = false, policy, set }) {
+  const { data } = useApp();
   return (
     <div className={policy ? "policy" : "sizing"}>
       {resources.map((k, i) => (
@@ -112,7 +113,11 @@ function Sizing({ initial, host = false, policy, set }) {
             name={k}
             type="number"
             min={host ? 0 : i === 2 && !policy ? 4 : 1}
-            max={policy ? hardware[i] * 4 : hardware[i]}
+            max={
+              policy
+                ? (data.hardware || hardware)[i] * 4
+                : (data.hardware || hardware)[i]
+            }
             defaultValue={initial[k]}
           />
           {policy && (
@@ -131,7 +136,7 @@ function Sizing({ initial, host = false, policy, set }) {
   );
 }
 function Create({ image }) {
-  const { images, actor, run, vms } = useApp();
+  const { images, actor, run, vms, data } = useApp();
   const [choice, choose] = useState(image || images[0]),
     [ttl, setTtl] = useState("");
   const [key] = useState(() => crypto.randomUUID());
@@ -146,6 +151,9 @@ function Create({ image }) {
   return (
     <Form
       label="Create VM"
+      disabled={
+        !choice || !!data.unavailable || (!!data.actor && !actor.keys?.length)
+      }
       submit={async (f) => {
         const v = await run(
           "create",
@@ -163,6 +171,20 @@ function Create({ image }) {
         pattern="[a-z0-9][a-z0-9\-]*"
         maxLength={63}
       />
+      {data.actor && !actor.keys?.length && (
+        <div className="note">
+          Add a public SSH key in <a href="#settings">Settings</a> before
+          creating your first VM.
+        </div>
+      )}
+      {data.actor && !actor.tail && (
+        <div className="note">
+          This VM will be reachable from other VMs in your account only. To SSH
+          from your computer, connect Tailscale in{" "}
+          <a href="#settings">Settings</a> first.
+        </div>
+      )}
+      {!choice && <p>No images installed. Add an image on the Images page.</p>}
       <div className="field">
         Image
         <div className="chooser">
@@ -184,7 +206,13 @@ function Create({ image }) {
         </div>
       </div>
       <div>
-        <Sizing initial={{ vcpus: 2, ramGiB: 4, diskGiB: 30 }} />
+        <Sizing
+          initial={{
+            vcpus: Math.min(2, actor.vcpus),
+            ramGiB: Math.min(4, actor.ramGiB),
+            diskGiB: Math.min(30, actor.diskGiB),
+          }}
+        />
         <small className="help">
           Remaining quota · {remaining[0]} vCPUs · {remaining[1]} GiB RAM ·{" "}
           {remaining[2]} GiB disk
@@ -210,8 +238,10 @@ function Create({ image }) {
   );
 }
 function AddImage({ vm }) {
-  const { vms, actor, admin, images, run } = useApp();
-  const own = vms.filter((v) => v.account === actor.id);
+  const { vms, actor, admin, images, run, data } = useApp();
+  const own = vms.filter(
+    (v) => v.account === actor.id && (!data.actor || v.phase === "stopped"),
+  );
   const [mode, set] = useState(vm ? "From VM" : "Catalog"),
     [id, pick] = useState(vm?.id || own[0]?.id || ""),
     [visibility, setVis] = useState("Private");
@@ -260,7 +290,10 @@ function AddImage({ vm }) {
             run(mode === "Import" ? "import" : "snapshot", {
               name: f.name,
               id,
-              public: visibility === "Server-wide",
+              public: visibility === "Server-wide" && mode === "Import",
+              ...(data.actor && mode === "Import"
+                ? { file: f.file, url: f.url, sha256: f.sha256 }
+                : {}),
             })
           }
         >
@@ -274,7 +307,7 @@ function AddImage({ vm }) {
                   </option>
                 ))}
               </Select>
-              {!own.length && <small>Create a VM first.</small>}
+              {!own.length && <small>Stop a VM to capture it.</small>}
             </label>
           ) : (
             <>
@@ -295,13 +328,20 @@ function AddImage({ vm }) {
                   label="Image file"
                   name="file"
                   type="file"
-                  accept=".ext4,.img,.gz,.zst"
+                  accept=".ext4,.img,.gz"
                 />
               )}
             </>
           )}
+          {data.actor && mode === "Import" && (
+            <Text
+              label="SHA-256 of the uncompressed image"
+              name="sha256"
+              pattern="[a-f0-9]{64}"
+            />
+          )}
           <Text label="Image name" name="name" placeholder="e.g. devbox-v2" />
-          {admin && (
+          {admin && mode === "Import" && (
             <div className="field">
               Visibility
               <Segments
@@ -312,8 +352,11 @@ function AddImage({ vm }) {
             </div>
           )}
           <div className="note">
-            Preview only. VMAN adds a simulated image to the catalog. No files
-            are transferred or disks copied.
+            {data.actor
+              ? mode === "Import"
+                ? "Use a VMAN-compatible raw ext4 image with the guest service installed. Gzip is supported."
+                : "Private snapshot of a stopped disk. It may contain application secrets and old credentials."
+              : "Preview only. VMAN adds a simulated image to the catalog. No files are transferred or disks copied."}
           </div>
         </Form>
       )}
@@ -321,7 +364,7 @@ function AddImage({ vm }) {
   );
 }
 function RouteForm({ route, vm }) {
-  const { actor, vms, run, open } = useApp();
+  const { actor, vms, run, open, data } = useApp();
   const list = vms.filter((v) => v.account === actor.id);
   const [targets, set] = useState(
     route?.targets || [{ vm: vm?.id || list[0]?.id || "", port: 8080 }],
@@ -414,13 +457,13 @@ function RouteForm({ route, vm }) {
       </div>
       <div className="note">
         HTTPS via Cloudflare Tunnel · Round-robin across healthy targets.
-        Publishing is simulated.
+        {!data.actor && "Publishing is simulated."}
       </div>
     </Form>
   );
 }
 function Person({ account }) {
-  const { run } = useApp();
+  const { run, data } = useApp();
   const [reserve, set] = useState(account?.reserved || [false, false, false]);
   return (
     <Form
@@ -441,6 +484,7 @@ function Person({ account }) {
       <Text
         label="Tailscale identity"
         name="email"
+        readOnly={!!account && !!data.actor}
         type="email"
         placeholder="name@example.com"
         defaultValue={account?.email}
@@ -453,7 +497,10 @@ function Person({ account }) {
       <div className="note">
         Reserved capacity is guaranteed. Shared resources depend on pool
         availability.
-        {!account && " This demo creates an account without sending email."}
+        {!account &&
+          (data.actor
+            ? " Share the server through Tailscale separately."
+            : " This demo creates an account without sending email.")}
       </div>
     </Form>
   );
@@ -544,7 +591,7 @@ function SearchDialog() {
 }
 export default function Dialogs({ modal }) {
   const { type, props: p } = modal;
-  const { run, close, actor } = useApp();
+  const { run, close, actor, data } = useApp();
   const titles = {
     create: "Create VM",
     "add-image": "Add image",
@@ -556,7 +603,7 @@ export default function Dialogs({ modal }) {
     tail: "Connect Tailscale",
     agent: "New agent token",
     token: "Create API token",
-    secret: "Your preview token",
+    secret: data.actor ? "Your API token" : "Your preview token",
     history: "Version history",
     search: "Search VMAN",
   };
@@ -580,8 +627,22 @@ export default function Dialogs({ modal }) {
         return (
           <Form
             label="Create token"
-            submit={async ({ name }) => {
-              const result = await run("agent", { name });
+            submit={async (f) => {
+              const result = await run(
+                "agent",
+                data.actor
+                  ? {
+                      grant: {
+                        name: f.name,
+                        ...sizes(f),
+                        lifetime: +f.lifetime,
+                        count: +f.count,
+                        power: !!f.power,
+                        delete: !!f.delete,
+                      },
+                    }
+                  : { name: f.name },
+              );
               p.onCreated(result);
             }}
           >
@@ -592,6 +653,41 @@ export default function Dialogs({ modal }) {
               placeholder="Build agent"
               maxLength={60}
             />
+            {data.actor && (
+              <>
+                <Sizing
+                  initial={{
+                    vcpus: Math.min(2, actor.vcpus),
+                    ramGiB: Math.min(4, actor.ramGiB),
+                    diskGiB: Math.min(30, actor.diskGiB),
+                  }}
+                />
+                <Text
+                  label="VM count"
+                  name="count"
+                  type="number"
+                  defaultValue="2"
+                  min="1"
+                  max="100"
+                />
+                <Text
+                  label="Maximum lifetime in hours"
+                  name="lifetime"
+                  type="number"
+                  defaultValue="2"
+                  min="1"
+                  max="168"
+                />
+                <label>
+                  <input type="checkbox" name="power" defaultChecked /> Allow
+                  start, stop and reboot
+                </label>
+                <label>
+                  <input type="checkbox" name="delete" defaultChecked /> Allow
+                  deletion
+                </label>
+              </>
+            )}
             <p>This token lasts one year and can manage only VMs it creates.</p>
           </Form>
         );
@@ -599,8 +695,8 @@ export default function Dialogs({ modal }) {
         return (
           <div className="fields">
             <p>
-              Copy this preview token now. It can manage your account’s
-              simulated VMs until revoked.
+              Copy this token now. It can manage your account’s{" "}
+              {data.actor ? "" : "simulated "}VMs until revoked.
             </p>
             <div className="command">
               <code>{p.secret}</code>
@@ -631,7 +727,11 @@ export default function Dialogs({ modal }) {
             <p>
               <strong>{p.label || p.name}</strong>
             </p>
-            <p>{action[1]}</p>
+            <p>
+              {data.actor && p.op === "tail"
+                ? "Remove this account’s enrollment credentials. Delete its VMs first."
+                : action[1]}
+            </p>
           </Form>
         );
       default:
@@ -645,7 +745,7 @@ export default function Dialogs({ modal }) {
                 token: "Create token",
               }[type]
             }
-            submit={(f) => run(type, { name: f.name })}
+            submit={(f) => run(type, data.actor ? f : { name: f.name })}
           >
             <Text
               label={
@@ -670,16 +770,53 @@ export default function Dialogs({ modal }) {
             />
             {type === "key" && (
               <label className="field">
-                Sample public key
-                <textarea required placeholder="ssh-ed25519 …" />
+                {data.actor ? "OpenSSH public key" : "Sample public key"}
+                <textarea
+                  name="sshPublicKey"
+                  required
+                  placeholder="ssh-ed25519 …"
+                />
               </label>
             )}
+            {data.actor && type === "tail" && (
+              <>
+                <Text
+                  label="OAuth client ID"
+                  name="clientId"
+                  autoComplete="off"
+                />
+                <Text
+                  label="OAuth client secret"
+                  name="value"
+                  type="password"
+                  autoComplete="new-password"
+                />
+                <Text label="Device tag" name="tag" defaultValue="tag:vman" />
+              </>
+            )}
+            {data.actor && type === "domain" && (
+              <Text
+                label="Cloudflare API token"
+                name="value"
+                type="password"
+                autoComplete="new-password"
+              />
+            )}
             <div className="note">
-              {type === "token"
-                ? "This creates an example token for " + actor.name + "."
-                : type === "key"
-                  ? "Only the label is stored. Use placeholder data."
-                  : "The preview simulates provider authorization. Do not enter credentials."}
+              {data.actor
+                ? {
+                    tail: "Use a Tailscale OAuth client with auth_keys and devices:core write permissions scoped to the VM tag. Each guest receives a single-use key.",
+                    domain:
+                      "Grant Zone Read, DNS Edit on this zone and Cloudflare Tunnel Edit on its account.",
+                    token:
+                      "Keep this token private. It grants access to this account’s VMs.",
+                    key: "This public key will be installed on newly created VMs.",
+                  }[type]
+                : type === "token"
+                  ? "This creates an example token for " + actor.name + "."
+                  : type === "key"
+                    ? "Only the label is stored. Use placeholder data."
+                    : "The preview simulates provider authorization. Do not enter credentials."}
             </div>
           </Form>
         );

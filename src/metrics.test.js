@@ -38,3 +38,21 @@ test("stack values are additive and stopped VMs retain only disk usage", () => {
     else expect(total.at(-1)).toBeCloseTo(expected[i]);
   });
 });
+
+test("live charts use the same measured buckets and never synthesize missing data", () => {
+  const vm = {
+    id: "vm-abc",
+    created: 1,
+    started: 1,
+    vcpus: 4,
+    ramGiB: 8,
+    diskGiB: 40,
+    history: { 15: [[9000, 25, 50, 5, 10, 20, 1, 2]] },
+  };
+  const { rows } = stackHistory([vm], 9000, "1h", []);
+  expect(rows.map((r) => r.total.at(-1))).toEqual([1, 4, 2, 30]);
+  expect(rows.map((r) => r.total.at(-2))).toEqual([0, 0, 0, 0]);
+  expect(
+    series(9000, "1h", "vm-abc", [], [vm], vm, []).at(-1).v.slice(5),
+  ).toEqual([1, 2]);
+});

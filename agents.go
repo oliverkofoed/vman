@@ -4,13 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 )
 
-// Grant is the non-secret portion of a delegated preview credential.
+// Grant is the non-secret portion of a delegated credential.
 type Grant struct {
 	ID      string `json:"id"`
 	Account string `json:"account"`
@@ -18,7 +19,7 @@ type Grant struct {
 	Expires int64  `json:"expires"`
 	Created int64  `json:"created"`
 	Revoked int64  `json:"revoked,omitempty"`
-	// Only the local preview can redisplay an active token. Never serialize it in State.
+	// Redisplay only to the authenticated owner. Never serialize it in State.
 	secret   string
 	Lifetime int  `json:"lifetime"`
 	Count    int  `json:"count"`
@@ -32,20 +33,24 @@ type access struct {
 	machines    map[string]bool
 }
 
-func digest(key string) string { s := sha256.Sum256([]byte(key)); return string(s[:]) }
-func (s *Preview) issue(id, account string, g *Grant) string {
-	secret := "vman_demo_" + id + "_" + makeID() + makeID() + makeID() + makeID()
+func digest(key string) string { s := sha256.Sum256([]byte(key)); return fmt.Sprintf("%x", s[:]) }
+func (s *Manager) issue(id, account string, g *Grant) string {
+	prefix := "vman_demo_"
+	if s.live != nil {
+		prefix = "vman_"
+	}
+	secret := prefix + id + "_" + makeID() + makeID() + makeID() + makeID()
 	s.credentials[digest(secret)] = &access{id, account, g, map[string]bool{}}
 	return secret
 }
-func (s *Preview) invalidate(id string) {
+func (s *Manager) invalidate(id string) {
 	for k, a := range s.credentials {
 		if a.id == id {
 			delete(s.credentials, k)
 		}
 	}
 }
-func (s *Preview) newGrant(account string, g Grant) (any, error) {
+func (s *Manager) newGrant(account string, g Grant) (any, error) {
 	g.Name = strings.TrimSpace(g.Name)
 	if g.Name == "" || g.Lifetime < 1 || g.Lifetime > 168 || g.Count < 1 || g.Count > 100 || g.CPU < 1 || g.CPU > 64 || g.RAM < 1 || g.RAM > 512 || g.Disk < 4 || g.Disk > 8192 {
 		return nil, errors.New("Check agent name and resource limits")
@@ -65,9 +70,9 @@ func grantResponse(g Grant) map[string]any {
 	return map[string]any{"secret": g.secret, "grant": g}
 }
 
-// Called under the preview lock so simultaneous first visits share a grant.
+// Called under the manager lock so simultaneous first visits share a grant.
 // A revoked or expired grant still counts as a previous visit.
-func (s *Preview) openAgent(a *Account, id string) (any, error) {
+func (s *Manager) openAgent(a *Account, id string) (any, error) {
 	seen := false
 	now := time.Now().Unix()
 	for i := len(s.Agents) - 1; i >= 0; i-- {
@@ -89,7 +94,7 @@ func (s *Preview) openAgent(a *Account, id string) (any, error) {
 	return s.createAgent(a, "Default agent")
 }
 
-func (s *Preview) createAgent(a *Account, name string) (any, error) {
+func (s *Manager) createAgent(a *Account, name string) (any, error) {
 	return s.newGrant(a.ID, Grant{
 		Name: name, Count: 2, Lifetime: 2, Power: true, Delete: true,
 		Resources: Resources{min(a.CPU, 2), min(a.RAM, 4), min(a.Disk, 30)},
@@ -100,7 +105,7 @@ func reject(w http.ResponseWriter, status int, reason string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": reason})
 }
 
-func (s *Preview) vmAPI(w http.ResponseWriter, r *http.Request) {
+func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	a := s.credentials[digest(secret)]
 	if !ok || a == nil || a.grant != nil && a.grant.Expires <= time.Now().Unix() {

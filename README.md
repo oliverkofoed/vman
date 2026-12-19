@@ -1,54 +1,96 @@
-# VMAN dashboard preview
+# VMAN
 
-A React UI and in-memory Go mock share one loopback address. The preview starts as Oliver, the server owner. Switch to Alex from the profile menu to see the member experience. Use **Settings → Reset demo** for a fresh scenario.
+VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog. [Product spec](SPEC.md) · [HTML spec](SPEC.html)
 
-## Run
+This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before inviting users. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
 
-Use Go 1.24+ and Node.js 22.19+.
+## Start the installed Linux build
+
+The server needs KVM, a working TAP device, iproute2, root privileges for the jailer and network namespaces, and a running Tailscale daemon. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
 
 ```sh
-npm ci
-npm start
+cd /data/vman
+sudo ./vman doctor
+sudo ./vman serve --owner 'you@example.com'
 ```
 
-Open [the dashboard](http://127.0.0.1:4321/). Set `VMAN_PORT` to change the preview port. For live frontend edits, run `npm run dev` in another terminal. Vite proxies `/v1` to port 4321.
+Set the first owner to the exact login shown by Tailscale for your personal device. On later starts use `sudo ./vman serve`. The owner is persisted. Specify `--dir /absolute/path` to choose another private directory. Use a distinct directory for each instance.
 
-To ship the local preview as one binary, run `npm run build && go build -o vman .`. The Go server embeds `static/dist`, including fonts and icons. Rebuild after UI changes. Run `npm test` for Go policy checks and React integration tests against a temporary mock on an ephemeral port.
+- Open the HTTPS address printed at startup. The default port is 8443. Enable HTTPS certificates on the host tailnet. VMAN binds to the host's Tailscale IPv4 address and asks tailscaled for a certificate for its DNS name. Use that DNS name, including for API calls.
+- Sign in from a personal, untagged Tailscale device. VMAN looks up the connecting IP through the local Tailscale socket. Restrict access to the VMAN port with tailnet policy. Avoid placing a forwarding proxy in front of this listener.
+- If KVM is unavailable, the management interface can still run. It shows the reason and disables VM creation. A container needs access to KVM and permission to create private networks and run the jailer. Installing VMAN alone cannot grant these capabilities.
+- Stop with Ctrl+C. VMAN stops running guests, preserves their desired power state and reconciles it on next launch. Stopping a VM from its dashboard releases compute after shutdown. Disk allocation continues until deletion.
 
-## Try it
+## Configure an account
 
-- The overview shows all accounts for an owner. Choose an account to filter the charts. CPU, memory, storage and network share a timeline. Each color tracks one VM. Hover an area to read the VM’s usage across all four charts, click a legend entry to pin it, and drag across any chart to zoom all four. Network combines inbound and outbound traffic.
-- Create a VM and try stop, start, reboot and deletion. An optional lifetime triggers cleanup on the next server request after expiry. Two accounts share the server with reserved and shared allocations.
-- Use **Images → Add image** for the catalog, an import or a VM template. Imports simulate adding metadata. File contents stay on the client.
-- In **Networking**, add an HTTP route with two VM targets, then stop one VM and check route health. The preview treats running targets as healthy.
-- Open **Agent access** to get one default token on the first visit per account. Create additional named tokens, select an active one to copy instructions, or revoke access. Tokens last one calendar year unless revoked or the preview resets. Each can manage up to two of its own VMs with up to 2 vCPUs, 4 GiB RAM, 30 GiB disk and a two-hour lifetime, subject to account limits.
+1. In **Settings**, add a public SSH key and connect the account's tailnet before launching VMs. Use an OAuth client with write access to `auth_keys` and `devices:core` restricted to a dedicated device tag such as `tag:vman`. The client determines the destination tailnet. The tailnet name is a display label. Allow TCP 22 to the VM tag. Each new VM gets a short-lived single-use enrollment key. Changing tailnets currently requires removing the account's VMs.
+2. In **Images**, cache Debian or Ubuntu, then choose **Create VM**. The first launch can also populate the cache automatically. Click a VM to see boot state, private address, SSH host key, Tailscale address, metrics and routes.
+3. In **Accounts**, invite your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. Separately share the host machine with them through Tailscale. They configure their own SSH keys and tailnet. The owner can inspect host usage and manage power across accounts.
+4. To publish HTTP services, connect a zone under **Networking** using a Cloudflare token with Zone Read, DNS Edit on that zone and Cloudflare Tunnel Edit on its account. Use a hostname with no conflicting DNS record. VMAN creates a locally managed tunnel for the zone and proxied DNS records for published names. Configure HTTPS enforcement at the Cloudflare edge. Public endpoints need their own application authentication.
 
-## SSH from an agent
+## Networking
 
-The bearer token authorizes VMAN API calls. For shell access, the agent supplies one OpenSSH public key in `sshPublicKey` on `POST /v1/vms`. Its private key stays on the agent machine. The mock validates the key and records only its fingerprint in `sshKeyFingerprint`. There is no SSH service on the sample addresses.
+Guests in one account reach each other at `<name>.vman` or the returned `privateIp`, even without Tailscale. Bind guest services to a reachable interface. For example, from a sibling VM run `curl http://web-01.vman:8080/`. Private IPs are scoped to one account and may repeat in other accounts. TCP and UDP are supported. Port 9988 is reserved for the guest service. Agent-created VMs share this same network with their account's other VMs.
 
-On a live host, VMAN would install that key in the guest’s root authorized keys at first boot. The agent must be able to reach TCP port 22 on the guest’s tailnet. Once the VM joins, read `ip` from `GET /v1/vms/{id}`, verify the host key with the operator and use `ssh -o IdentitiesOnly=yes -i ~/.ssh/vman_agent root@<ip>`. Revoking a VMAN token stops API access. Remove the key inside the guest or delete the VM to end SSH access.
+Each guest has a separate TAP in an anonymous namespace. A userspace IPv4 stack forwards TCP and UDP to public addresses and same-account peers. It filters private, link-local, metadata and local destinations. VMAN does not change system routing, install firewall rules or enable IP forwarding. The peer address is a virtual destination. Traffic is proxied, so applications should authenticate callers independently of source address. The guest uses userspace Tailscale.
 
-## Mock boundary
+Each connector runs with a separate UID and receives access to its zone's Unix socket and credentials. The proxy checks the account and hostname, selects the longest path segment prefix and rotates among reachable TCP targets. All targets unavailable returns HTTP 503. Health checks establish TCP connections. They do not test application semantics.
 
-This preview uses generated metrics, mock identities and in-memory state. The default in-memory preview clears changes and tokens on restart. The Linux build below persists inventory only. It sends no invitations, boots no guests and makes no provider calls. No real credentials are needed.
+## API and agents
 
-For redisplay, the mock keeps agent secrets in process memory and returns the selected secret only through the preview action. Token lists contain metadata only. The bearer API enforces account and agent scope for simulated machines. The local dashboard endpoints deliberately allow persona switching and reset without sign-in. Anyone with local access can use them. Keep this demo on loopback and use trusted clients only. Production requires authenticated sessions, server-side filtering and authorization for every dashboard endpoint, durable state and real infrastructure providers.
+Open **Agent access** for ready-to-copy instructions. A first visit creates one token. Additional tokens can set count, lifetime, size, power and deletion limits. Agent grants last one year and manage only VMs created by that grant. Agents use catalog images. Ordinary **API tokens** manage all VMs in one account until revoked.
 
-| Request | Behavior |
+```sh
+export VMAN_URL=https://your-host.your-tailnet.ts.net:8443
+# Set VMAN_TOKEN privately in your shell.
+curl -fsS "$VMAN_URL/v1/vms" \
+  -H "Authorization: Bearer $VMAN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: build-001" \
+  -d '{"name":"build","image":"debian-stable","vcpus":2,"ramGiB":4,"diskGiB":30,"ttl":"2h"}'
+```
+
+Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or if a dedicated agent key is desired. Keep the private key local. Poll for `phase`, `problem`, `hostKey` and `ip`. Check the SSH host key before connecting with `ssh -o IdentitiesOnly=yes -i ~/.ssh/vman_agent root@<ip>`. Revoking a token leaves already installed SSH keys in guests.
+
+| Request | Action |
 | --- | --- |
-| `GET /v1/vms` | List machines visible to this token |
-| `POST /v1/vms` | Create from JSON with optional `Idempotency-Key` |
-| `GET /v1/vms/{id}` | Inspect a machine |
-| `POST /v1/vms/{id}/{start,stop,reboot}` | Change power state when permitted |
-| `DELETE /v1/vms/{id}` | Delete when permitted |
+| GET /v1/vms | List visible VMs |
+| POST /v1/vms | Allocate a VM and queue boot |
+| GET /v1/vms/{id} | Read current state |
+| POST /v1/vms/{id}/start | Start from the existing disk |
+| POST /v1/vms/{id}/stop | Shut down and retain the disk |
+| POST /v1/vms/{id}/reboot | Restart |
+| DELETE /v1/vms/{id} | Queue deletion of disk and route memberships |
 
-All five endpoints expect `Authorization: Bearer <token>`. An agent can use catalog images and access only VMs created with that same grant. Revocation or token expiry leaves its existing VMs subject to their own deadlines. A standard API token manages its account's VMs.
+Reuse an idempotency key only for retries of one creation. Expiry runs independently of API traffic. Provider cleanup is retried in the background.
 
-The UI currently uses `GET /v1/state` and `POST /v1/action` with a preview-only header. Both API surfaces share the same VM operations and capacity checks.
+## Storage and images
 
-## Linux preview under /data
+The machine directory holds `vman.db`, `master.key`, `catalog/`, `images/`, `disks/`, `jails/`, `bin/`, `tunnels/`, `tmp/` and bounded VM console logs. Keep the whole directory private. Back up the database, master key, images and disks together with VMAN stopped. Credentials and inventory are encrypted with the local master key. Guest disks, telemetry, temporary connector credentials and console logs require filesystem protection. History uses peak values in 15-second, 6-minute, 42-minute and 3-hour buckets with up to 30 days of retention. Guest-reported data is for monitoring. Capacity checks use allocated sizes.
 
-From the provisioned container, run `cd /data/vman && ./vman` in the foreground. The dashboard listens on 127.0.0.1 port 4321. A local SSH forward can reach it without exposing the unauthenticated preview to other machines.
+The local manifest at `catalog/images.json` lists image ID, OS, name, version, byte size, uncompressed SHA-256 and a catalog filename or public HTTPS URL. New catalog entries load at startup. Update existing cached images from the dashboard after replacing the manifest. Existing VMs keep their own disks. Custom imports accept raw ext4 or gzip and require the uncompressed digest and VMAN guest service. Uploads are limited to 8 GiB and expanded imports to 32 GiB. VM snapshots are private and require a stopped VM. Snapshots can contain application credentials. The guest refreshes SSH and Tailscale identity on a new VM ID.
 
-The Linux build from `./build-data.sh` uses the toolchain and caches in `/data/vman/.build` and the installed Go compiler. It embeds the dashboard and sets the machine directory to `/data/machines`. That directory must already exist and be writable. The preview saves its mock inventory to `vman-preview.json` there and locks the directory to prevent concurrent writers. Credentials and tokens still reset on process restart. The preview does not create guest disks or boot Firecracker. Ordinary local builds use memory unless `VMAN_MACHINES_DIR` is set.
+## Build from source
+
+Use Go 1.24.1 or later and Node 22.19 or later. On a Linux amd64 builder with curl and GNU tar, run
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+bash scripts/bundle.sh
+CGO_ENABLED=0 go build -trimpath -o vman .
+```
+
+The bundle script verifies pinned SHA-256 values before extracting helpers. The provisioned LXC has a dedicated `./build-data.sh` that keeps the toolchain caches and outputs under `/data/vman`.
+
+For a fresh catalog, run `scripts/catalog.sh /absolute/path/to/catalog` as root on a trusted disposable Debian amd64 builder after bundling. It uses debootstrap, Debian archive keys, a pinned Ubuntu keyring, e2fsprogs, Python 3.11+, Go and mount namespaces. Copy that catalog directory to the VMAN machine directory. Review and refresh pinned releases and rebuild images for security updates.
+
+For local UI development only, run `npm start` or `./vman preview` on loopback. This explicit mock mode has switchable identities and simulated resources. Its optional `vman-preview.json` is separate from the live store.
+
+To exercise KVM, use a disposable, empty mode-0700 directory containing the prepared `catalog/` and `bin/` with the kernel and helpers. Run the tests as root on a KVM host. Never target a real inventory.
+
+```sh
+VMAN_FLEET_TEST=/path/to/disposable VMAN_CONNECTOR_TEST=/path/to/disposable \
+  go test -count=1 -run 'TestRealFleet|TestConnectorCredentials' -timeout 5m -v .
+```

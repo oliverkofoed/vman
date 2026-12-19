@@ -188,7 +188,7 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
 </section>
 <section id="network">
 <h2><span class="num">06</span>Networking</h2>
-<p>VMs start private. Use the <a href="https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md">Firecracker jailer</a>, resource limits and host firewall rules. Allow outbound internet and block direct guest access to the host, LAN, metadata services and other guests. Tailnet policy governs private access.</p>
+<p>VMs start private. Use the <a href="https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md">Firecracker jailer</a>, resource limits and an isolated network namespace per VM. Allow public IPv4 TCP and UDP. Block direct guest access to the host, LAN, metadata services and other accounts. VMs in the same account reach each other by private IP and names like <code>web1.vman</code>. Tailnet policy governs access from other devices.</p>
 <p>Each account can connect its own Cloudflare domains and publish HTTPS routes through <a href="https://developers.cloudflare.com/tunnel/get-started/">Cloudflare Tunnel</a>. Restrict each connector to its account’s proxy listener. Match the hostname and longest path prefix, then distribute requests round-robin across that account’s healthy targets.</p>
 <table><thead><tr><th>Public route</th><th>VM targets</th></tr></thead><tbody>
 <tr><td><code>app.example.com/</code></td><td><code>web1:8080</code>, <code>web2:8080</code></td></tr>

@@ -22,7 +22,7 @@ type machineSnapshot struct {
 
 // Only the mock inventory is persisted. Keep bearer credentials, grant
 // metadata, and one-time secrets out of the machine inventory.
-func (s *Preview) openInventory(dir string) error {
+func (s *Manager) openInventory(dir string) error {
 	if dir == "" {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (s *Preview) openInventory(dir string) error {
 	return s.expire()
 }
 
-func (s *Preview) saveInventory() error {
+func (s *Manager) saveInventory() error {
 	if s.inventory == nil {
 		return nil
 	}

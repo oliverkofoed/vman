@@ -20,7 +20,9 @@ const binary = join(dir, "server");
 let server, base;
 beforeAll(async () => {
   execFileSync("go", ["build", "-o", binary, "."]);
-  server = spawn(binary, [], { env: { ...process.env, VMAN_PORT: "0" } });
+  server = spawn(binary, ["preview"], {
+    env: { ...process.env, VMAN_PORT: "0" },
+  });
   base = await new Promise((resolve, reject) => {
     server.stderr.on("data", (d) => {
       const host = String(d).match(/http:\/\/127\.0\.0\.1:\d+/);
@@ -319,4 +321,56 @@ test("switch account hides other users and admin controls", async () => {
   await screen.findByRole("link", { name: "design-studio" });
   expect(screen.queryByText("web-01")).toBeNull();
   expect(screen.queryByText("Accounts")).toBeNull();
+});
+
+test("live state uses authenticated identity and only real controls", async () => {
+  const previewFetch = globalThis.fetch;
+  const state = {
+    actor: "owner",
+    admin: true,
+    address: "100.64.0.10",
+    host: "server",
+    hardware: [12, 24, 500],
+    factor: 1,
+    reserve: { vcpus: 1, ramGiB: 2, diskGiB: 50 },
+    accounts: [
+      {
+        id: "owner",
+        name: "Live Member",
+        email: "member@example.com",
+        keys: [],
+        domains: [],
+        reserved: [false, false, false],
+        vcpus: 11,
+        ramGiB: 22,
+        diskGiB: 450,
+      },
+    ],
+    vms: [],
+    events: [],
+    routes: [],
+    agents: [],
+    tokens: [],
+    images: [],
+    history: {},
+    health: {},
+  };
+  vi.stubGlobal("fetch", async () => ({
+    ok: true,
+    json: async () => structuredClone(state),
+  }));
+  try {
+    await show("overview");
+    expect(screen.queryByText("Preview mode")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch account" })).toBeNull();
+    expect(screen.getAllByText("Live Member").length).toBeGreaterThan(0);
+    expect(screen.getByText("No VMs to chart yet.")).toBeTruthy();
+    cleanup();
+    await show("settings");
+    expect(screen.queryByText("Reset demo")).toBeNull();
+    fireEvent.click(button("Connect"));
+    expect(screen.getByLabelText("OAuth client secret")).toBeTruthy();
+  } finally {
+    vi.stubGlobal("fetch", previewFetch);
+  }
 });

@@ -1,0 +1,13 @@
+//go:build !linux
+
+package main
+
+import (
+	"io"
+	"os"
+)
+
+func inspect(string) (Resources, string) { return Resources{}, "serve requires Linux KVM" }
+func recoverJails(string) error          { return nil }
+
+func copyDisk(out, in *os.File) error { _, e := io.Copy(out, in); return e }

@@ -23,6 +23,33 @@ function noise(x, seed) {
 export function series(now, r, scope, usage, vms, vm, events, n = 240) {
   const span = ranges[r],
     step = span / n;
+  if (vm?.history) {
+    const interval = span / 240;
+    const points = vm.history[interval] || [];
+    const anchor = Math.floor(now / interval) * interval;
+    const buckets = new Map();
+    for (const [stamp, ...values] of points) {
+      const index = Math.ceil((stamp - anchor + span) / step);
+      if (index < 0 || index > n) continue;
+      const prev = buckets.get(index);
+      buckets.set(
+        index,
+        prev ? values.map((v, i) => Math.max(v, prev[i])) : values,
+      );
+    }
+    let disk = 0;
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const t = anchor - span + i * step;
+      const measured = buckets.get(i);
+      if (measured) disk = measured[2];
+      const v =
+        measured ??
+        (i === n && vm.started && points.at(-1)?.[0] >= anchor - interval
+          ? points.at(-1).slice(1)
+          : [0, 0, disk, 0, 0, 0, 0]);
+      return { t, v: i === n && !vm.started ? [0, 0, disk, 0, 0, 0, 0] : v };
+    });
+  }
   const seed = [...scope].reduce(
     (s, c) => (s * 31 + c.charCodeAt(0)) % 100003,
     0,

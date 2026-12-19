@@ -1,4 +1,4 @@
-// VMAN local preview. No host actions or external service calls.
+// Shared dashboard and bearer API policy.
 package main
 
 import (
@@ -40,7 +40,14 @@ type Account struct {
 	Reserved [3]bool  `json:"reserved"`
 	Resources
 }
+type Runtime struct {
+	PrivateIP string `json:"privateIp,omitempty"`
+	Phase     string `json:"phase,omitempty"`
+	Problem   string `json:"problem,omitempty"`
+	HostKey   string `json:"hostKey,omitempty"`
+}
 type VM struct {
+	Runtime
 	SSHKeyFingerprint string `json:"sshKeyFingerprint,omitempty"`
 	ID                string `json:"id"`
 	Name              string `json:"name"`
@@ -99,7 +106,9 @@ type State struct {
 	Events   []Event   `json:"events"`
 	Tokens   []Token   `json:"tokens"`
 }
-type Preview struct {
+type Preview = Manager
+type Manager struct {
+	live      *production
 	inventory *os.File
 	sync.Mutex
 	State
@@ -109,8 +118,9 @@ type Preview struct {
 }
 
 const owner = "oliver"
+const liveOwner = "owner"
 
-func (s *Preview) reset() {
+func (s *Manager) reset() {
 	now := time.Now().Unix()
 	s.requests = map[string]VM{}
 	s.credentials = map[string]*access{}
@@ -149,7 +159,7 @@ func (s *Preview) reset() {
 		if r.hours == 0 {
 			started = 0
 		}
-		v := VM{"", fmt.Sprintf("vm-%d", 11+i), r.name, s.Images[r.image].ID, account, fmt.Sprintf("100.82.14.%d", 11+i), now - int64(r.hours+120)*3600, started, 0, Resources{r.cpu, r.ram, r.disk}}
+		v := VM{Runtime{}, "", fmt.Sprintf("vm-%d", 11+i), r.name, s.Images[r.image].ID, account, fmt.Sprintf("100.82.14.%d", 11+i), now - int64(r.hours+120)*3600, started, 0, Resources{r.cpu, r.ram, r.disk}}
 		if i == 4 {
 			v.Expires = now + 7200
 		}
@@ -168,10 +178,13 @@ func (s *Preview) reset() {
 	}
 }
 func makeID() string { b := make([]byte, 6); rand.Read(b); return fmt.Sprintf("%x", b) }
-func (s *Preview) record(kind, subject, account, id string) {
+func (s *Manager) record(kind, subject, account, id string) {
 	s.Events = append([]Event{{time.Now().Unix(), account, kind, subject, id}}, s.Events...)
 }
-func (s *Preview) removeVM(v VM, reason string) {
+func (s *Manager) removeVM(v VM, reason string) {
+	for _, a := range s.credentials {
+		delete(a.machines, v.ID)
+	}
 	s.VMs = slices.DeleteFunc(s.VMs, func(m VM) bool { return m.ID == v.ID })
 	for i := range s.Routes {
 		r := &s.Routes[i]
@@ -180,7 +193,7 @@ func (s *Preview) removeVM(v VM, reason string) {
 	s.Routes = slices.DeleteFunc(s.Routes, func(r Route) bool { return len(r.Targets) == 0 })
 	s.record(reason, v.Name, v.Account, v.ID)
 }
-func (s *Preview) expire() error {
+func (s *Manager) expire() error {
 	before := len(s.VMs)
 	for _, v := range slices.Clone(s.VMs) {
 		if v.Expires != 0 && v.Expires <= time.Now().Unix() {
@@ -193,8 +206,12 @@ func (s *Preview) expire() error {
 	return nil
 }
 func (r Resources) values() [3]int { return [3]int{r.CPU, r.RAM, r.Disk} }
-func (s *Preview) capacity(accounts []Account, vms []VM, reserve Resources, factor int) error {
-	for i, physical := range []int{64, 512, 8192} {
+func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, factor int) error {
+	hardware := [3]int{64, 512, 8192}
+	if s.live != nil {
+		hardware = s.live.capacity.values()
+	}
+	for i, physical := range hardware {
 		label := []string{"vCPU", "GiB RAM", "GiB disk"}[i]
 		host := reserve.values()[i]
 		if host < 0 || host >= physical {
@@ -204,10 +221,19 @@ func (s *Preview) capacity(accounts []Account, vms []VM, reserve Resources, fact
 		shared := 0
 		for _, a := range accounts {
 			limit := a.values()[i]
-			if limit < 1 {
+			if limit < 1 || limit > 100000000 {
 				return fmt.Errorf("Set a positive %s limit", label)
 			}
 			used := 0
+			if i == 2 && s.live != nil {
+				var total int64
+				for _, m := range s.Images {
+					if m.Source != "Catalog" && (m.Owner == a.ID || m.Owner == "" && a.ID == liveOwner) {
+						total += s.live.Assets[m.ID].Bytes
+					}
+				}
+				used = int((total + (1 << 30) - 1) >> 30)
+			}
 			for _, v := range vms {
 				if v.Account == a.ID && (v.Started > 0 || i == 2) {
 					used += v.values()[i]
@@ -236,6 +262,13 @@ func (s *Preview) capacity(accounts []Account, vms []VM, reserve Resources, fact
 }
 
 type Action struct {
+	staged       string
+	size         int64
+	ClientID     string `json:"clientId"`
+	Tag          string `json:"tag"`
+	SHA          string `json:"sha256"`
+	URL          string `json:"url"`
+	upload       string
 	SSHPublicKey string  `json:"sshPublicKey"`
 	Grant        Grant   `json:"grant"`
 	Op           string  `json:"op"`
@@ -265,7 +298,10 @@ func domain(d string) bool {
 	}
 	return true
 }
-func (s *Preview) apply(q Action) (any, error) {
+func (s *Manager) apply(q Action) (any, error) {
+	if s.live != nil {
+		return s.realAction(q)
+	}
 	result, err := s.applyAction(q)
 	if err != nil || s.inventory == nil {
 		return result, err
@@ -279,10 +315,15 @@ func (s *Preview) apply(q Action) (any, error) {
 	}
 	return result, nil
 }
-func (s *Preview) applyAction(q Action) (any, error) {
+func (s *Manager) applyAction(q Action) (any, error) {
 	now := time.Now().Unix()
 	missing := errors.New("Resource not found")
 	q.Name = strings.TrimSpace(q.Name)
+	if s.live != nil && q.Op == "account" && q.Person.ID == "" {
+		q.Person.Tail = ""
+		q.Person.Domains = []string{}
+		q.Person.Keys = []string{}
+	}
 	if q.Actor == "" {
 		q.Actor = owner
 	}
@@ -291,7 +332,7 @@ func (s *Preview) applyAction(q Action) (any, error) {
 		return nil, missing
 	}
 	a := &s.Accounts[who]
-	admin := q.Actor == owner
+	admin := s.live == nil && q.Actor == owner || s.live != nil && q.Actor == liveOwner
 	can := func(id string) bool { return admin || id == a.ID }
 	switch q.Op {
 	case "create":
@@ -325,14 +366,18 @@ func (s *Preview) applyAction(q Action) (any, error) {
 			if err != nil || len(opts) > 0 || len(rest) > 0 || strings.ContainsAny(line, "\r\n") {
 				return nil, errors.New("Provide a single OpenSSH public key without options")
 			}
-			// No guest exists in the mock. Record only the public key fingerprint.
+
 			fingerprint = ssh.FingerprintSHA256(pub)
 		}
-		v := VM{fingerprint, "vm-" + strconv.Itoa(s.next), q.Name, q.Image, a.ID, fmt.Sprintf("100.82.%d.%d", 14+s.next/250, 1+s.next%250), now, now, expiry, q.Resources}
+		v := VM{Runtime{}, fingerprint, "vm-" + strconv.Itoa(s.next), q.Name, q.Image, a.ID, fmt.Sprintf("100.82.%d.%d", 14+s.next/250, 1+s.next%250), now, now, expiry, q.Resources}
 		if err := s.capacity(s.Accounts, append(slices.Clone(s.VMs), v), s.Reserve, s.Factor); err != nil {
 			return nil, err
 		}
-		if !s.Images[img].Cached {
+		if s.live != nil {
+			v.ID = "vm-" + makeID()
+			v.IP = ""
+			v.Phase = "starting"
+		} else if !s.Images[img].Cached {
 			s.Images[img].Cached = true
 			s.record("Image cached", s.Images[img].Name, a.ID, "")
 		}
@@ -343,6 +388,9 @@ func (s *Preview) applyAction(q Action) (any, error) {
 	case "start", "stop", "reboot", "delete":
 		for i, v := range s.VMs {
 			if v.ID == q.ID && can(v.Account) {
+				if s.live != nil {
+					return s.changePower(i, q.Op)
+				}
 				if q.Op == "delete" {
 					s.removeVM(v, "Deleted")
 					return nil, nil
@@ -529,7 +577,7 @@ func (s *Preview) applyAction(q Action) (any, error) {
 	case "open-agent":
 		return s.openAgent(a, q.ID)
 	case "agent":
-		if q.Name != "" {
+		if q.Name != "" && q.Grant.Count == 0 {
 			return s.createAgent(a, q.Name)
 		}
 		return s.newGrant(a.ID, q.Grant)
@@ -570,7 +618,11 @@ func (s *Preview) applyAction(q Action) (any, error) {
 	}
 	return nil, nil
 }
-func (s *Preview) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.live != nil {
+		s.liveAPI(w, r, whois)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	s.Lock()
@@ -584,7 +636,7 @@ func (s *Preview) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.vmAPI(w, r)
 		return
 	}
-	if r.Header.Get("Authorization") != "" || r.Header.Get("X-VMAN-Preview") != "1" {
+	if r.Header.Get("Authorization") != "" || r.Header.Get("X-VMAN-Preview") != "1" && r.Header.Get("X-VMAN") != "1" {
 		reject(w, 403, "Dashboard only")
 		return
 	}
@@ -627,7 +679,7 @@ func (s *Preview) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Encode(result)
 }
-func main() {
+func preview() {
 	s := &Preview{}
 	s.reset()
 	dir := defaultMachinesDir

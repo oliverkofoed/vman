@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the isolated Linux preview in /data/vman. No system package installs.
+# Build the Linux service and preview in /data/vman. No system package installs.
 set -eu
 umask 077
 cd /data/vman
@@ -18,4 +18,5 @@ npm ci --ignore-scripts
 npm run build
 npm test
 go vet ./...
+bash scripts/bundle.sh
 go build -trimpath -buildvcs=false -ldflags="-X main.defaultMachinesDir=/data/machines" -o ./vman .

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "start": "npm run build && go run .",
+    "start": "npm run build && go run . preview",
     "test": "go test ./... && vitest run"
   },
   "dependencies": {
