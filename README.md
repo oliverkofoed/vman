@@ -6,7 +6,31 @@ This is an early implementation for a trusted group. The KVM suite exercises Deb
 
 ## Start the installed Linux build
 
-The server needs KVM, a working TAP device, iproute2, root privileges for the jailer and network namespaces, and a running Tailscale daemon. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
+The server needs KVM, a working TAP device, iproute2 and root privileges for the jailer and network namespaces. Choose SSH forwarding or host Tailscale for dashboard access. Guest enrollment uses the OAuth credentials of the VMAN account in either mode. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
+
+### SSH dashboard
+
+This mode works without Tailscale installed on the server. Use a root-owned socket directory protected against writes by other users. Start VMAN on the Linux server with a mapping from an existing Linux SSH user to a VMAN login.
+
+```sh
+cd /data/vman
+sudo ./vman serve --owner admin@localhost --ssh-accounts alice=admin@localhost \
+  --ssh-socket /data/vman/dashboard.sock --port 14321
+```
+
+On your computer, make an outbound SSH connection and keep it open.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14321:/data/vman/dashboard.sock alice@server
+```
+
+Open [the forwarded dashboard](http://127.0.0.1:14321). The server listens on a Unix socket. It obtains the connecting Linux UID from the kernel and looks up the configured VMAN account. The port option specifies the expected local browser port. Every process that can use this local forward has that account's dashboard privileges. Keep the port on loopback and use it on a trusted computer. Close the SSH connection to end local access. Guest uptime is independent of the forward.
+
+For another user, create their VMAN account and include their separate Linux user and login in the comma-separated mapping on startup. They run their own forward. The bearer API still requires a token and is available through the same forward. Avoid giving an untrusted agent access to the owner's dashboard forward.
+
+### Tailscale HTTPS dashboard
+
+This alternative requires a running Tailscale daemon on the server.
 
 ```sh
 cd /data/vman
@@ -25,7 +49,7 @@ Set the first owner to the exact login shown by Tailscale for your personal devi
 
 1. In **Settings**, add a public SSH key and connect the account's tailnet before launching VMs. Use an OAuth client with write access to `auth_keys` and `devices:core` restricted to a dedicated device tag such as `tag:vman`. The client determines the destination tailnet. The tailnet name is a display label. Allow TCP 22 to the VM tag. Each new VM gets a short-lived single-use enrollment key. Changing tailnets currently requires removing the account's VMs.
 2. In **Images**, cache Debian or Ubuntu, then choose **Create VM**. The first launch can also populate the cache automatically. Click a VM to see boot state, private address, SSH host key, Tailscale address, metrics and routes.
-3. In **Accounts**, invite your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. Separately share the host machine with them through Tailscale. They configure their own SSH keys and tailnet. The owner can inspect host usage and manage power across accounts.
+3. In **Accounts**, invite your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. For SSH mode, configure the user mapping above. For Tailscale HTTPS mode, separately share the host machine through Tailscale. They configure their own SSH keys and tailnet. The owner can inspect host usage and manage power across accounts.
 4. To publish HTTP services, connect a zone under **Networking** using a Cloudflare token with Zone Read, DNS Edit on that zone and Cloudflare Tunnel Edit on its account. Use a hostname with no conflicting DNS record. VMAN creates a locally managed tunnel for the zone and proxied DNS records for published names. Configure HTTPS enforcement at the Cloudflare edge. Public endpoints need their own application authentication.
 
 ## Networking

@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-
 	"net/netip"
 	"net/url"
 	"os"
@@ -43,9 +42,11 @@ func main() {
 	}
 	dir := flags.String("dir", defaultMachinesDir, "private VMAN directory")
 	ownerEmail := flags.String("owner", "", "owner Tailscale login for initial setup")
-	port := flags.Int("port", 8443, "Tailscale HTTPS port")
+	port := flags.Int("port", 8443, "HTTPS port or local SSH forward port")
+	socket := flags.String("ssh-socket", "", "Linux Unix socket for SSH dashboard access without host Tailscale")
+	accounts := flags.String("ssh-accounts", "", "comma-separated SSH user=VMAN login mappings")
 	flags.Parse(os.Args[min(len(os.Args), 2):])
-	if err := start(mode, *dir, *ownerEmail, *port); err != nil {
+	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -111,11 +112,25 @@ func whois(r *http.Request) string {
 	}
 	return who.UserProfile.LoginName
 }
-func start(mode, dir, email string, port int) error {
+func start(mode, dir, email string, port int, socket, accounts string) error {
 	cap, problem := inspect(dir)
-	host, ip, e := self()
+	var host, ip string
+	var e error
+	if socket == "" {
+		if accounts != "" {
+			return errors.New("--ssh-accounts requires --ssh-socket")
+		}
+		host, ip, e = self()
+	} else if port < 1 || port > 65535 {
+		return errors.New("choose a valid local forward port")
+	}
 	if mode == "doctor" {
-		fmt.Printf("Storage %s\nCapacity %d CPUs, %d GiB RAM, %d GiB disk\nTailscale %s %s\n", dir, cap.CPU, cap.RAM, cap.Disk, host, ip)
+		fmt.Printf("Storage %s\nCapacity %d CPUs, %d GiB RAM, %d GiB disk\n", dir, cap.CPU, cap.RAM, cap.Disk)
+		if socket == "" {
+			fmt.Println("Tailscale", host, ip)
+		} else {
+			fmt.Println("SSH socket", socket)
+		}
 		if problem != "" {
 			return errors.New(problem)
 		}
@@ -160,11 +175,35 @@ func start(mode, dir, email string, port int) error {
 	if err := s.capacity(s.Accounts, s.VMs, s.Reserve, s.Factor); err != nil {
 		return fmt.Errorf("saved allocations exceed host capacity: %w", err)
 	}
-	site := net.JoinHostPort(host, strconv.Itoa(port))
-	if port == 443 {
-		site = host
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
+	var ln net.Listener
+	if socket != "" {
+		ln, e = sshListener(socket, accounts, port, srv, s)
+		if e == nil {
+			log.Printf("VMAN SSH dashboard via %s, forward to 127.0.0.1:%d", socket, port)
+		}
+	} else {
+		site := net.JoinHostPort(host, strconv.Itoa(port))
+		if port == 443 {
+			site = host
+		}
+		srv.Handler = dashboardHandler(s, "https", site, whois, false)
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if hello.ServerName != host {
+				return nil, errors.New("expected Tailscale DNS name")
+			}
+			data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
+			if e != nil {
+				return nil, e
+			}
+			cert, e := tls.X509KeyPair(data, data)
+			return &cert, e
+		}}
+		ln, e = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
+		if e == nil {
+			log.Print("VMAN https://" + site)
+		}
 	}
-	ln, e := net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if e != nil {
 		return e
 	}
@@ -175,33 +214,12 @@ func start(mode, dir, email string, port int) error {
 	go func() { defer close(done); s.run(ctx) }()
 	tunnels := make(chan struct{})
 	go func() { defer close(tunnels); s.supervise(ctx) }()
-	mux := http.NewServeMux()
-	d, _ := fs.Sub(web, "static/dist")
-	mux.Handle("/", http.FileServer(http.FS(d)))
-	mux.Handle("/v1/", s)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != site || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "https://"+site {
-				http.Error(w, "wrong origin", 403)
-				return
-			}
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			mux.ServeHTTP(w, r)
-		}), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if hello.ServerName != host {
-				return nil, errors.New("expected Tailscale DNS name")
-			}
-			data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
-			if e != nil {
-				return nil, e
-			}
-			cert, e := tls.X509KeyPair(data, data)
-			return &cert, e
-		}}}
 	go func() { <-ctx.Done(); srv.Close() }()
-	log.Print("VMAN https://" + site)
-	e = srv.ServeTLS(ln, "", "")
+	if socket != "" {
+		e = srv.Serve(ln)
+	} else {
+		e = srv.ServeTLS(ln, "", "")
+	}
 	cancel()
 	<-done
 	<-tunnels
@@ -381,3 +399,19 @@ type apiResult struct {
 func (a *apiResult) Header() http.Header         { return a.header }
 func (a *apiResult) WriteHeader(code int)        { a.Code = code }
 func (a *apiResult) Write(b []byte) (int, error) { return a.Body.Write(b) }
+
+func dashboardHandler(s *Manager, scheme, site string, login func(*http.Request) string, requirePeer bool) http.Handler {
+	mux := http.NewServeMux()
+	d, _ := fs.Sub(web, "static/dist")
+	mux.Handle("/", http.FileServer(http.FS(d)))
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { s.liveAPI(w, r, login) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != site || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != scheme+"://"+site || requirePeer && login(r) == "" {
+			http.Error(w, "access denied", 403)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
+}

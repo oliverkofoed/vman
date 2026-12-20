@@ -14,21 +14,28 @@ function instructions(g, token, tail, data) {
     ttl: g.lifetime + "h",
   };
   return [
-    ...(data.actor
+    ...(data.actor && !data.address
       ? [
-          "VMAN API · HTTPS over Tailscale",
+          "VMAN API · SSH tunnel",
           "API base URL: " +
             location.origin +
-            " (server IP " +
-            data.address +
-            ", use the DNS name for HTTPS)",
+            " (available on the computer running the SSH forward)",
         ]
-      : [
-          "VMAN preview · Simulated VMs only. Run API requests on the VMAN host.",
-          "API base URL: " +
-            window.location.origin.replace("://localhost:", "://127.0.0.1:") +
-            " (loopback only)",
-        ]),
+      : data.actor
+        ? [
+            "VMAN API · HTTPS over Tailscale",
+            "API base URL: " +
+              location.origin +
+              " (server IP " +
+              data.address +
+              ", use the DNS name for HTTPS)",
+          ]
+        : [
+            "VMAN preview · Simulated VMs only. Run API requests on the VMAN host.",
+            "API base URL: " +
+              window.location.origin.replace("://localhost:", "://127.0.0.1:") +
+              " (loopback only)",
+          ]),
     "Authorization: Bearer " + token,
     "Send that header only to this API. Keep the token private. It expires " +
       new Date(g.expires * 1000).toISOString() +
