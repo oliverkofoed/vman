@@ -30,10 +30,13 @@ type profile struct {
 	Zones               map[string]zone
 }
 type plan struct {
-	UID         int
-	Keys        []string
-	Node        string
-	Provisioned bool
+	UID          int
+	Keys         []string
+	Node         string
+	NodeVerified bool
+	NameSynced   bool
+	nameRetry    time.Time
+	Provisioned  bool
 }
 type private struct {
 	Profiles map[string]*profile

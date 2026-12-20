@@ -73,6 +73,8 @@ Set the first owner to the exact login shown by Tailscale for your personal devi
 
 ## Networking
 
+VMAN registers each guest with a unique hostname, verifies its Tailscale identity, then sets the machine name to the VM name. If that name is taken, VMAN tries a short numeric suffix such as `buildbox-1`. Existing guests get the same update when running. VMAN preserves manually assigned machine names. With MagicDNS enabled, use the new name for SSH. The old DNS name stops resolving when the device is renamed. Stopping a VM keeps its registration. Deleting it or letting it expire queues removal by device ID.
+
 Guests in one account reach each other at `<name>.vman` or the returned `privateIp`, even without Tailscale. Bind guest services to a reachable interface. For example, from a sibling VM run `curl http://web-01.vman:8080/`. Private IPs are scoped to one account and may repeat in other accounts. TCP and UDP are supported. Port 9988 is reserved for the guest service. Agent-created VMs share this same network with their account's other VMs.
 
 Each guest has a separate TAP in an anonymous namespace. A userspace IPv4 stack forwards TCP and UDP to public addresses and same-account peers. It filters private, link-local, metadata and local destinations. VMAN does not change system routing, install firewall rules or enable IP forwarding. The peer address is a virtual destination. Traffic is proxied, so applications should authenticate callers independently of source address. The guest uses userspace Tailscale.

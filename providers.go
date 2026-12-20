@@ -24,15 +24,25 @@ type zone struct {
 	Records                            map[string]string
 }
 type removal struct {
-	Node, Client, Secret, Hostname, Tag string
-	Zone                                zone
-	Record                              string
+	Node, Client, Secret, Hostname, Tag, IP string
+	NodeVerified                            bool
+	Zone                                    zone
+	Record                                  string
 }
 
 var provider = &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 const tsAPI = "https://api.tailscale.com/api/v2"
 const cfAPI = "https://api.cloudflare.com/client/v4"
+
+type providerError struct {
+	host   string
+	status int
+}
+
+func (e *providerError) Error() string {
+	return fmt.Sprintf("%s returned %d, check credentials and permissions", e.host, e.status)
+}
 
 func request(method, endpoint, token string, body, out any) error {
 	var r io.Reader
@@ -64,7 +74,7 @@ func request(method, endpoint, token string, body, out any) error {
 		return nil
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return fmt.Errorf("%s returned %d, check credentials and permissions", req.URL.Host, res.StatusCode)
+		return &providerError{req.URL.Host, res.StatusCode}
 	}
 	if out == nil {
 		return nil
@@ -99,28 +109,80 @@ func (p profile) enroll() (string, error) {
 	}
 	return result.Key, nil
 }
+
+type tailDevice struct {
+	NodeID, Name, Hostname string
+	Tags, Addresses        []string
+}
+
+func (d tailDevice) label() string {
+	label, _, _ := strings.Cut(d.Name, ".")
+	return label
+}
+
+func deviceURL(node string) string { return tsAPI + "/device/" + url.PathEscape(node) }
+
+// A guest can report an arbitrary node ID. Bind it to the unique enrollment
+// hostname before changing its DNS name or trusting the ID for cleanup.
+func lookupNode(access, node, expected, tag, ip string, verified bool) (tailDevice, error) {
+	var d tailDevice
+	if err := request("GET", deviceURL(node), access, nil, &d); err != nil {
+		return d, err
+	}
+	if d.NodeID != node || !slices.Contains(d.Tags, tag) ||
+		(!verified && d.Hostname != expected && d.label() != expected) ||
+		(ip != "" && !slices.Contains(d.Addresses, ip)) {
+		return d, errors.New("unverified device identity")
+	}
+	return d, nil
+}
+
+func setNodeName(access, node, name string) error {
+	set := func(label string) error {
+		return request("POST", deviceURL(node)+"/name", access, object{"name": label}, nil)
+	}
+	err := set(name)
+	var status *providerError
+	if !errors.As(err, &status) || (status.status != 400 && status.status != 409 && status.status != 422) {
+		return err
+	}
+	// Only add a suffix for a confirmed conflict. Never rename the incumbent.
+	var list struct{ Devices []tailDevice }
+	if e := request("GET", tsAPI+"/tailnet/-/devices", access, nil, &list); e != nil {
+		return e
+	}
+	taken := make(map[string]bool)
+	for _, d := range list.Devices {
+		if d.NodeID != node {
+			taken[d.label()] = true
+		}
+	}
+	if !taken[name] {
+		return err
+	}
+	for i := 1; ; i++ {
+		suffix := fmt.Sprintf("-%d", i)
+		label := name[:min(len(name), 63-len(suffix))] + suffix
+		if !taken[label] {
+			return set(label)
+		}
+	}
+}
+
 func (r removal) clean() error {
 	if r.Node != "" {
 		access, e := tsToken(r.Client, r.Secret)
 		if e != nil {
 			return e
 		}
-		endpoint := tsAPI + "/device/" + url.PathEscape(r.Node)
-		var device struct {
-			Hostname string
-			Tags     []string
-			Name     string
-		}
-		if e = request("GET", endpoint, access, nil, &device); e != nil {
-			if strings.Contains(e.Error(), "returned 404") {
+		if _, e = lookupNode(access, r.Node, r.Hostname, r.Tag, r.IP, r.NodeVerified); e != nil {
+			var status *providerError
+			if errors.As(e, &status) && status.status == http.StatusNotFound {
 				return nil
 			}
 			return e
 		}
-		if strings.Split(device.Name, ".")[0] != r.Hostname || !slices.Contains(device.Tags, r.Tag) {
-			return errors.New("unverified device identity")
-		}
-		return request("DELETE", endpoint, access, nil, nil)
+		return request("DELETE", deviceURL(r.Node), access, nil, nil)
 	}
 	z := r.Zone
 	endpoint := "/accounts/" + z.Account + "/cfd_tunnel/" + z.Tunnel

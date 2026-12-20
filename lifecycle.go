@@ -302,7 +302,7 @@ func (s *Manager) step(id string) {
 			remove(l.dir + "/" + id + ".log")
 			if p.Node != "" {
 				a := s.profile(v.Account)
-				l.Pending[id] = removal{Node: p.Node, Client: a.Client, Secret: a.Secret, Hostname: nodeName(v.Name, id), Tag: a.Tag}
+				l.Pending[id] = removal{Node: p.Node, NodeVerified: p.NodeVerified, IP: v.IP, Client: a.Client, Secret: a.Secret, Hostname: nodeName(v.Name, id), Tag: a.Tag}
 			}
 			delete(l.Plans, id)
 			reason := "Deleted"
@@ -419,7 +419,7 @@ func (s *Manager) step(id string) {
 		return
 	}
 	s.measure(*v, report)
-	before := *v
+	before, oldNode := *v, p.Node
 	v.Phase = "running"
 	v.Problem = ""
 	if k, err := publicKey(report.HostKey); err == nil {
@@ -427,7 +427,9 @@ func (s *Manager) step(id string) {
 	}
 	if s.profile(v.Account).Client != "" {
 		ip, err := netip.ParseAddr(report.IP)
-		if err == nil && netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && hostname.MatchString(strings.ToLower(report.Node)) && len(report.Node) > 3 {
+		validNode := len(report.Node) > 3 && hostname.MatchString(strings.ToLower(report.Node)) &&
+			(!p.NodeVerified || p.Node == report.Node)
+		if err == nil && netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && validNode {
 			v.IP = report.IP
 			p.Node = report.Node
 		} else {
@@ -435,9 +437,55 @@ func (s *Manager) step(id string) {
 			v.Problem = "Waiting for tailnet enrollment"
 		}
 	}
-	if before != *v {
+	if before != *v || oldNode != p.Node {
 		s.checkpoint()
 	}
+	if v.IP != "" && p.Node != "" && !p.NameSynced && time.Now().After(p.nameRetry) {
+		p.nameRetry = time.Now().Add(time.Minute)
+		if err := s.syncNodeName(*v); err != nil {
+			log.Printf("Tailscale naming for %s will retry: %v", id, err)
+		}
+	}
+}
+
+// Called with the manager locked and the VM's lifecycle job active.
+// Drop the lock for provider calls and reload plan pointers afterwards.
+func (s *Manager) syncNodeName(v VM) error {
+	p := s.live.Plans[v.ID]
+	a := *s.profile(v.Account)
+	node, verified := p.Node, p.NodeVerified
+	expected := nodeName(v.Name, v.ID)
+	s.Unlock()
+	access, err := tsToken(a.Client, a.Secret)
+	var d tailDevice
+	if err == nil {
+		d, err = lookupNode(access, node, expected, a.Tag, v.IP, verified)
+	}
+	s.Lock()
+	if err != nil {
+		return err
+	}
+	p = s.live.Plans[v.ID]
+	if !verified {
+		// Commit before the rename so a crash cannot strand the device.
+		p.NodeVerified = true
+		s.checkpoint()
+	}
+	// Preserve names already customized by a tailnet administrator.
+	if s.find(v.ID).Phase != "running" {
+		return nil
+	}
+	if d.label() == expected {
+		s.Unlock()
+		err = setNodeName(access, node, v.Name)
+		s.Lock()
+		if err != nil {
+			return err
+		}
+	}
+	s.live.Plans[v.ID].NameSynced = true
+	s.checkpoint()
+	return nil
 }
 
 func nodeName(name, id string) string { return name[:min(46, len(name))] + "-" + id }
