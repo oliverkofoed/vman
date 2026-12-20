@@ -6,7 +6,26 @@ This is an early implementation for a trusted group. The KVM suite exercises Deb
 
 ## Start the installed Linux build
 
-The server needs KVM, a working TAP device, iproute2 and root privileges for the jailer and network namespaces. Choose SSH forwarding or host Tailscale for dashboard access. Guest enrollment uses the OAuth credentials of the VMAN account in either mode. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
+The server needs KVM, a working TAP device, iproute2 and root privileges for the jailer and network namespaces. Choose direct HTTPS, SSH forwarding or host Tailscale for dashboard access. Guest enrollment uses the OAuth credentials of the VMAN account in every mode. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
+
+### Direct HTTPS dashboard
+
+For a private server with a reachable IP address and an existing certificate, VMAN can serve HTTPS directly without any host Tailscale API or SSH forward. Use a DNS name that resolves to the selected interface. For a fresh install, run the following as root with your own host, address, certificate paths and owner login.
+
+```sh
+cd /data/vman
+umask 077
+mkdir -p logins
+openssl rand -hex 32 > logins/admin@localhost.code
+./vman serve --dir /data/machines --owner admin@localhost \
+  --https-host vman.example.com --https-ip 192.0.2.10 --port 9443 \
+  --cert /data/vman/fullchain.pem --key /data/vman/key.pem \
+  --login-dir /data/vman/logins
+```
+
+Sign in with the contents of the code file. Keep this reusable credential private. Each invited VMAN account needs its own 32-byte random code in a mode-0600 file named `<login>.code`. Replacing or removing a code invalidates its active dashboard sessions. The browser keeps a session token in tab storage for up to 12 hours. Sign out from the top bar. The VM API requires separate bearer tokens.
+
+VMAN reads the configured certificate and key at TLS handshakes. The certificate provider must handle renewal.
 
 ### SSH dashboard
 

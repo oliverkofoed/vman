@@ -374,3 +374,34 @@ test("live state uses authenticated identity and only real controls", async () =
     vi.stubGlobal("fetch", previewFetch);
   }
 });
+
+test("direct sign-in exchanges the code for a tab session", async () => {
+  const original = globalThis.fetch;
+  const requests = [];
+  vi.stubGlobal("fetch", async (path, opts) => {
+    requests.push([path, opts]);
+    if (path === "/v1/login")
+      return { ok: true, json: async () => ({ session: "example-session" }) };
+    if (opts.headers["X-VMAN-Session"] === "example-session")
+      return original(path, opts);
+    return { ok: false, status: 401 };
+  });
+  try {
+    history.replaceState(null, "", "#overview");
+    render(<App />);
+    const input = await screen.findByLabelText("Dashboard access code");
+    fireEvent.change(input, { target: { value: "example-code" } });
+    fireEvent.click(button("Sign in"));
+    await screen.findByRole("heading", { name: "Overview" });
+    expect(requests.find(([path]) => path === "/v1/login")[1].body).toBe(
+      JSON.stringify({ code: "example-code" }),
+    );
+    expect(requests.at(-1)[1].headers["X-VMAN-Session"]).toBe(
+      "example-session",
+    );
+    expect(button("Sign out")).toBeTruthy();
+  } finally {
+    sessionStorage.removeItem("vman.session");
+    vi.stubGlobal("fetch", original);
+  }
+});

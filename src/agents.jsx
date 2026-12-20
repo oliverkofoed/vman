@@ -23,7 +23,7 @@ function instructions(g, token, tail, data) {
         ]
       : data.actor
         ? [
-            "VMAN API · HTTPS over Tailscale",
+            "VMAN API · HTTPS",
             "API base URL: " +
               location.origin +
               " (server IP " +

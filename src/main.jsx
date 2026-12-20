@@ -6,6 +6,7 @@ import {
   Activity,
   Users,
   KeyRound,
+  LogOut,
   Settings,
   ChevronsUpDown,
   ChevronRight,
@@ -214,6 +215,9 @@ function Topbar({ page, vm, toggle, dark, toggleDark }) {
           label="Toggle theme"
           onClick={toggleDark}
         />
+        {sessionStorage.getItem("vman.session") && (
+          <IconButton icon={LogOut} label="Sign out" onClick={signOut} />
+        )}
         <Menu
           className="notifications"
           label="Notifications"
@@ -275,7 +279,84 @@ const messages = {
   host: "Server configuration saved",
   reset: "Demo reset",
 };
+function dashboardHeaders() {
+  const session = sessionStorage.getItem("vman.session");
+  return { "X-VMAN": "1", ...(session ? { "X-VMAN-Session": session } : {}) };
+}
+async function signOut() {
+  try {
+    await fetch("/v1/logout", { method: "POST", headers: dashboardHeaders() });
+  } finally {
+    sessionStorage.removeItem("vman.session");
+    location.reload();
+  }
+}
+function SignIn({ onLogin }) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    const code = e.currentTarget.elements.code.value.trim();
+    try {
+      const res = await fetch("/v1/login", {
+        method: "POST",
+        headers: { "X-VMAN": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.session)
+        throw Error(result.error || "Unable to sign in");
+      sessionStorage.setItem("vman.session", result.session);
+      onLogin();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="signin">
+      <form onSubmit={submit}>
+        <div className="signin-logo">
+          <img src="/mark.svg" width={34} height={34} alt="" />
+          VMAN
+        </div>
+        <div>
+          <h1>Sign in</h1>
+          <p>{location.hostname}</p>
+        </div>
+        <label className="field">
+          Dashboard access code
+          <input
+            autoFocus
+            required
+            name="code"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Paste your code"
+          />
+        </label>
+        {error && (
+          <div className="error-box" role="alert">
+            {error}
+          </div>
+        )}
+        <Button variant="primary" type="submit" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </Button>
+        <small>
+          Use the code issued by your server owner. Keep Tailscale credentials
+          for Settings.
+        </small>
+      </form>
+    </div>
+  );
+}
 export function App() {
+  const [locked, setLocked] = useState(false);
   const [data, replace] = useState(null),
     [offline, setOffline] = useState(false),
     [now, tick] = useState(Math.floor(Date.now() / 1000)),
@@ -304,8 +385,20 @@ export function App() {
     const n = ++counter.current;
     try {
       const res = await fetch("/v1/state", {
-        headers: { "X-VMAN": "1" },
+        headers: dashboardHeaders(),
       });
+      if (
+        res.status === 401 ||
+        (res.status === 403 && sessionStorage.getItem("vman.session"))
+      ) {
+        if (counter.current === n) {
+          sessionStorage.removeItem("vman.session");
+          close();
+          replace(null);
+          setLocked(true);
+        }
+        return;
+      }
       if (!res.ok) throw Error((await res.json()).error);
       const state = await res.json();
       if (counter.current === n) {
@@ -314,6 +407,7 @@ export function App() {
             ...vm,
             history: state.history?.[vm.id] || {},
           }));
+        setLocked(false);
         replace(state);
         setOffline(false);
         tick(Math.floor(Date.now() / 1000));
@@ -359,6 +453,15 @@ export function App() {
       /* Private browsing may disable storage */
     }
   }, [dark]);
+  if (locked)
+    return (
+      <SignIn
+        onLogin={() => {
+          setLocked(false);
+          refresh();
+        }}
+      />
+    );
   if (!data)
     return (
       <div className="loading">
@@ -396,12 +499,12 @@ export function App() {
                 sha256: args.sha256,
                 public: args.public,
               }),
-            { method: "POST", headers: { "X-VMAN": "1" }, body: args.file },
+            { method: "POST", headers: dashboardHeaders(), body: args.file },
           )
         : await fetch("/v1/action", {
             method: "POST",
             headers: {
-              "X-VMAN": "1",
+              ...dashboardHeaders(),
               "Content-Type": "application/json",
               ...(key ? { "Idempotency-Key": key } : {}),
             },

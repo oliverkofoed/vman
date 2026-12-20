@@ -41,12 +41,18 @@ func main() {
 		defaultMachinesDir = "/data/machines"
 	}
 	dir := flags.String("dir", defaultMachinesDir, "private VMAN directory")
-	ownerEmail := flags.String("owner", "", "owner Tailscale login for initial setup")
+	ownerEmail := flags.String("owner", "", "owner login for initial setup")
 	port := flags.Int("port", 8443, "HTTPS port or local SSH forward port")
 	socket := flags.String("ssh-socket", "", "Linux Unix socket for SSH dashboard access without host Tailscale")
 	accounts := flags.String("ssh-accounts", "", "comma-separated SSH user=VMAN login mappings")
+	var direct directConfig
+	flags.StringVar(&direct.host, "https-host", "", "DNS name for direct HTTPS")
+	flags.StringVar(&direct.ip, "https-ip", "", "IPv4 address for direct HTTPS")
+	flags.StringVar(&direct.cert, "cert", "", "TLS certificate chain")
+	flags.StringVar(&direct.key, "key", "", "TLS private key")
+	flags.StringVar(&direct.logins, "login-dir", "", "private dashboard login directory")
 	flags.Parse(os.Args[min(len(os.Args), 2):])
-	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts); err != nil {
+	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts, direct); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -112,11 +118,19 @@ func whois(r *http.Request) string {
 	}
 	return who.UserProfile.LoginName
 }
-func start(mode, dir, email string, port int, socket, accounts string) error {
+func start(mode, dir, email string, port int, socket, accounts string, direct directConfig) error {
 	cap, problem := inspect(dir)
 	var host, ip string
 	var e error
-	if socket == "" {
+	if direct.enabled() {
+		if socket != "" || accounts != "" || port < 1 || port > 65535 {
+			return errors.New("invalid direct HTTPS settings")
+		}
+		if err := direct.validate(); err != nil {
+			return err
+		}
+		host, ip = direct.host, direct.ip
+	} else if socket == "" {
 		if accounts != "" {
 			return errors.New("--ssh-accounts requires --ssh-socket")
 		}
@@ -126,7 +140,9 @@ func start(mode, dir, email string, port int, socket, accounts string) error {
 	}
 	if mode == "doctor" {
 		fmt.Printf("Storage %s\nCapacity %d CPUs, %d GiB RAM, %d GiB disk\n", dir, cap.CPU, cap.RAM, cap.Disk)
-		if socket == "" {
+		if direct.enabled() {
+			fmt.Println("Direct HTTPS", host, ip)
+		} else if socket == "" {
 			fmt.Println("Tailscale", host, ip)
 		} else {
 			fmt.Println("SSH socket", socket)
@@ -187,19 +203,23 @@ func start(mode, dir, email string, port int, socket, accounts string) error {
 		if port == 443 {
 			site = host
 		}
-		srv.Handler = dashboardHandler(s, "https", site, whois, false)
-		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if hello.ServerName != host {
-				return nil, errors.New("expected Tailscale DNS name")
-			}
-			data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
-			if e != nil {
-				return nil, e
-			}
-			cert, e := tls.X509KeyPair(data, data)
-			return &cert, e
-		}}
-		ln, e = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
+		if direct.enabled() {
+			ln, e = direct.listen(s, srv, site, net.JoinHostPort(ip, strconv.Itoa(port)))
+		} else {
+			srv.Handler = dashboardHandler(s, "https", site, whois, false)
+			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				if hello.ServerName != host {
+					return nil, errors.New("expected Tailscale DNS name")
+				}
+				data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
+				if e != nil {
+					return nil, e
+				}
+				cert, e := tls.X509KeyPair(data, data)
+				return &cert, e
+			}}
+			ln, e = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
+		}
 		if e == nil {
 			log.Print("VMAN https://" + site)
 		}
@@ -240,7 +260,7 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 		}
 		login = identity(r)
 		if login == "" {
-			reject(w, 403, "Sign in from a personal Tailscale device")
+			reject(w, 403, "Dashboard sign-in required")
 			return
 		}
 	}
