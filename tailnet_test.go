@@ -17,7 +17,7 @@ type reportingGuest struct {
 }
 
 func (m *reportingGuest) Done() <-chan struct{}        { return nil }
-func (m *reportingGuest) Stop()                        {}
+func (m *reportingGuest) Stop() error                  { return nil }
 func (m *reportingGuest) Report() (seed.Report, error) { return m.report, nil }
 
 func TestTailnetNames(t *testing.T) {

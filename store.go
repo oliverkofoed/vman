@@ -52,6 +52,8 @@ type snapshot struct {
 	Private     private
 }
 type production struct {
+	startup *startupConfig
+	remote  *runtimeClient
 	private
 	dir         string
 	capacity    Resources
@@ -162,8 +164,8 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 		return nil, errors.New("machine directory in use")
 	}
 	info, e := lock.Stat()
-	if e != nil || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("machine directory must have mode 0700")
+	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("machine directory must be private and owned by the VMAN user")
 	}
 	for _, sub := range []string{"images", "disks", "bin", "tunnels", "tmp", "catalog"} {
 		if e = os.MkdirAll(dir+"/"+sub, 0700); e != nil {
@@ -322,6 +324,9 @@ func filter[T any](items []T, keep func(T) bool) []T {
 }
 func (s *Manager) view(id string) any {
 	st := s.State
+	if id == liveOwner {
+		st.Startup = s.live.startup.status()
+	}
 	allow := func(a string) bool { return a == id || id == liveOwner }
 	st.Accounts = filter(st.Accounts, func(a Account) bool { return allow(a.ID) })
 	st.Events = filter(st.Events, func(a Event) bool { return allow(a.Account) })

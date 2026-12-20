@@ -52,7 +52,7 @@ func (m *machine) guest(method, path string) (seed.Report, error) {
 	return r, e
 }
 func (m *machine) Report() (seed.Report, error) { return m.guest("GET", "status") }
-func (m *machine) Stop() {
+func (m *machine) Stop() error {
 	m.once.Do(func() {
 		select {
 		case <-m.done:
@@ -69,6 +69,7 @@ func (m *machine) Stop() {
 		m.cmd.Process.Kill()
 		<-m.done
 	})
+	return nil
 }
 func Launch(b Boot) (Instance, error) {
 	if !regexp.MustCompile("^vm-[a-z0-9]+$").MatchString(b.Seed.ID) || b.UID < 100000 || b.Seed.Secret == "" {

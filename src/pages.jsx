@@ -919,7 +919,8 @@ export function Tokens() {
   );
 }
 export function Settings() {
-  const { admin, actor, open, data } = useApp();
+  const { admin, actor, open, data, run } = useApp();
+  const [savingStartup, setSavingStartup] = useState(false);
   return (
     <Page title="Settings">
       <Panel title="Private network">
@@ -993,6 +994,37 @@ export function Settings() {
             </div>
             <Button onClick={() => open("host")}>Configure</Button>
           </div>
+          <label className="list-row startup-option">
+            <input
+              type="checkbox"
+              aria-label="Start VMAN on boot"
+              aria-describedby="startup-detail"
+              checked={!!data.startup?.enabled}
+              disabled={savingStartup || !!data.startup?.reason}
+              onChange={async (event) => {
+                setSavingStartup(true);
+                try {
+                  await run("startup", { enabled: event.target.checked });
+                } finally {
+                  setSavingStartup(false);
+                }
+              }}
+            />
+            <div>
+              <strong>Start VMAN on boot</strong>
+              <small id="startup-detail">
+                {data.startup?.reason ||
+                  "Restore running VMs after a host restart. Stopped VMs stay off and expired VMs are removed."}
+              </small>
+              {data.actor && !data.startup?.reason && (
+                <small>
+                  {data.startup?.enabled
+                    ? "Turning this off leaves running VMs and services online."
+                    : "Enabling this installs two systemd services in /etc/systemd/system."}
+                </small>
+              )}
+            </div>
+          </label>
         </Panel>
       )}
       {!data.actor && (

@@ -16,7 +16,7 @@ type Boot struct {
 }
 type Instance interface {
 	UDP(int) (net.Conn, error)
-	Stop()
+	Stop() error
 	Done() <-chan struct{}
 	Report() (seed.Report, error)
 	Dial(context.Context, int) (net.Conn, error)

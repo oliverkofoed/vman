@@ -95,16 +95,17 @@ type Token struct {
 	Created int64  `json:"created"`
 }
 type State struct {
-	Agents   []Grant   `json:"agents"`
-	Host     string    `json:"host"`
-	Factor   int       `json:"factor"`
-	Reserve  Resources `json:"reserve"`
-	Accounts []Account `json:"accounts"`
-	VMs      []VM      `json:"vms"`
-	Images   []Image   `json:"images"`
-	Routes   []Route   `json:"routes"`
-	Events   []Event   `json:"events"`
-	Tokens   []Token   `json:"tokens"`
+	Startup  *startupStatus `json:"startup,omitempty"`
+	Agents   []Grant        `json:"agents"`
+	Host     string         `json:"host"`
+	Factor   int            `json:"factor"`
+	Reserve  Resources      `json:"reserve"`
+	Accounts []Account      `json:"accounts"`
+	VMs      []VM           `json:"vms"`
+	Images   []Image        `json:"images"`
+	Routes   []Route        `json:"routes"`
+	Events   []Event        `json:"events"`
+	Tokens   []Token        `json:"tokens"`
 }
 type Preview = Manager
 type Manager struct {
@@ -262,6 +263,7 @@ func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, fact
 }
 
 type Action struct {
+	Enabled      *bool `json:"enabled"`
 	staged       string
 	size         int64
 	ClientID     string `json:"clientId"`
@@ -335,6 +337,19 @@ func (s *Manager) applyAction(q Action) (any, error) {
 	admin := s.live == nil && q.Actor == owner || s.live != nil && q.Actor == liveOwner
 	can := func(id string) bool { return admin || id == a.ID }
 	switch q.Op {
+	case "startup":
+		if !admin || q.Enabled == nil {
+			return nil, errors.New("only the server owner can change startup")
+		}
+		if s.live == nil {
+			s.Startup = &startupStatus{Enabled: *q.Enabled}
+			return nil, nil
+		}
+		if err := s.live.startup.set(*q.Enabled); err != nil {
+			return nil, err
+		}
+		s.record("Updated boot settings", s.Host, q.Actor, "")
+		return nil, nil
 	case "create":
 		if !hostname.MatchString(q.Name) {
 			return nil, errors.New("Use a lowercase VM name with letters, digits and internal hyphens")

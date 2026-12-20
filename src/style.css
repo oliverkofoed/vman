@@ -1097,6 +1097,24 @@ a.name:hover {
 .list-row > :last-child {
   margin-left: auto;
 }
+.startup-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.startup-option input:disabled {
+  cursor: default;
+}
+.startup-option > div {
+  flex: 1;
+  min-width: 180px;
+}
+.startup-option small {
+  display: block;
+  line-height: 1.55;
+}
 .target {
   display: flex;
   align-items: center;

@@ -62,7 +62,17 @@ Set the first owner to the exact login shown by Tailscale for your personal devi
 - Open the HTTPS address printed at startup. The default port is 8443. Enable HTTPS certificates on the host tailnet. VMAN binds to the host's Tailscale IPv4 address and asks tailscaled for a certificate for its DNS name. Use that DNS name, including for API calls.
 - Sign in from a personal, untagged Tailscale device. VMAN looks up the connecting IP through the local Tailscale socket. Restrict access to the VMAN port with tailnet policy. Avoid placing a forwarding proxy in front of this listener.
 - If KVM is unavailable, the management interface can still run. It shows the reason and disables VM creation. A container needs access to KVM and permission to create private networks and run the jailer. Installing VMAN alone cannot grant these capabilities.
-- Stop with Ctrl+C. VMAN stops running guests, preserves their desired power state and reconciles it on next launch. Stopping a VM from its dashboard releases compute after shutdown. Disk allocation continues until deletion.
+
+## Restarts and host startup
+
+The same binary runs two processes. `vman serve` runs the controller, dashboard, API and Cloudflare connectors. It starts `vman runtime` on demand or attaches to the existing runtime through the private `runtime.sock` in the machine directory. The runtime keeps Firecracker, private DNS and networking alive. A single runtime owns each machine directory.
+
+- **Controller restart** — Stop `vman serve` with Ctrl+C or SIGTERM, then run the same command again. Running guests keep their memory, uptime, Tailscale and SSH sessions. Dashboard sessions and Cloudflare connections may need to reconnect. The runtime continues to enforce VM expiry while the controller is offline. Disk and tailnet cleanup resume when it returns.
+- **Host restart** — On startup the controller boots previously running VMs from their disks with their existing identities. It leaves stopped and failed VMs off and cleans up expired VMs. In-memory work is lost. Configure services inside each guest to start on boot.
+- **Automatic startup** — On a systemd host the server owner can enable **Settings → Server settings → Start VMAN on boot**. This installs `vman.service` and `vman-runtime.service` under `/etc/systemd/system`, enables the controller for the next boot and reloads systemd. The controller starts the runtime as a dependency. Turning the checkbox off removes the boot link and leaves both services running. The initial setting is off. VMAN captures the current executable path, working directory and dashboard options. Use permanent, root-controlled paths. If launch options change, turn the setting off and on from the new launch.
+- **Upgrades** — With systemd managing VMAN, replace the binary atomically and run `sudo systemctl restart vman.service`. Restarting `vman-runtime.service` interrupts guests, so schedule runtime upgrades for maintenance. On manual installations, keep the runtime process alive across controller restarts. Stop guests before replacing a version that predates the separate runtime or rolling back to one.
+
+The runtime and controller both require access to the same machine directory. To supervise them separately, launch `vman runtime --dir /data/machines` first, then add `--external-runtime` to the usual `vman serve` command. In that mode guest recovery proceeds while the dashboard waits for its IP address or TLS certificate.
 
 ## Configure an account
 

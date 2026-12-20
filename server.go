@@ -33,13 +33,15 @@ func main() {
 		preview()
 		return
 	}
-	if mode != "serve" && mode != "doctor" {
-		log.Fatal("usage: vman [serve|doctor|preview]")
+	if mode != "serve" && mode != "doctor" && mode != "runtime" {
+		log.Fatal("usage: vman [serve|runtime|doctor|preview]")
 	}
 	flags := flag.NewFlagSet(mode, flag.ExitOnError)
 	if defaultMachinesDir == "" {
 		defaultMachinesDir = "/data/machines"
 	}
+	inherited := flags.Bool("inherited-lock", false, "use the startup lock passed by serve")
+	external := flags.Bool("external-runtime", false, "require a separately supervised VM runtime")
 	dir := flags.String("dir", defaultMachinesDir, "private VMAN directory")
 	ownerEmail := flags.String("owner", "", "owner login for initial setup")
 	port := flags.Int("port", 8443, "HTTPS port or local SSH forward port")
@@ -52,7 +54,23 @@ func main() {
 	flags.StringVar(&direct.key, "key", "", "TLS private key")
 	flags.StringVar(&direct.logins, "login-dir", "", "private dashboard login directory")
 	flags.Parse(os.Args[min(len(os.Args), 2):])
-	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts, direct); err != nil {
+	if mode == "runtime" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runRuntime(ctx, *dir, *inherited); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	var bootArgs []string
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "owner", "dir", "external-runtime", "inherited-lock":
+		default:
+			bootArgs = append(bootArgs, "--"+f.Name+"="+f.Value.String())
+		}
+	})
+	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts, direct, *external, bootArgs); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -118,7 +136,7 @@ func whois(r *http.Request) string {
 	}
 	return who.UserProfile.LoginName
 }
-func start(mode, dir, email string, port int, socket, accounts string, direct directConfig) error {
+func start(mode, dir, email string, port int, socket, accounts string, direct directConfig, external bool, bootArgs []string) error {
 	cap, problem := inspect(dir)
 	var host, ip string
 	var e error
@@ -126,15 +144,19 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 		if socket != "" || accounts != "" || port < 1 || port > 65535 {
 			return errors.New("invalid direct HTTPS settings")
 		}
-		if err := direct.validate(); err != nil {
-			return err
+		if mode == "doctor" || !external {
+			if err := direct.validate(); err != nil {
+				return err
+			}
 		}
 		host, ip = direct.host, direct.ip
 	} else if socket == "" {
 		if accounts != "" {
 			return errors.New("--ssh-accounts requires --ssh-socket")
 		}
-		host, ip, e = self()
+		if mode == "doctor" || !external {
+			host, ip, e = self()
+		}
 	} else if port < 1 || port > 65535 {
 		return errors.New("choose a valid local forward port")
 	}
@@ -162,11 +184,20 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 	if cap.Disk < 4 || cap.RAM < 1 {
 		return errors.New("insufficient machine capacity")
 	}
+	if external {
+		// During system boot wait for the runtime to release its startup lock.
+		c, err := net.DialTimeout("unix", dir+"/runtime.sock", time.Second)
+		if err != nil {
+			return fmt.Errorf("waiting for VM runtime: %w", err)
+		}
+		c.Close()
+	}
 	s, e := openStore(dir, email, cap)
 	if e != nil {
 		return e
 	}
 	defer s.live.close()
+	s.live.startup = hostStartup(dir, bootArgs)
 	if e = installBundle(dir); e != nil {
 		return e
 	}
@@ -179,10 +210,10 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 	}
 	s.live.unavailable = problem
 	if problem != "" {
+		if external {
+			return errors.New(problem)
+		}
 		log.Print("VM launch disabled: ", problem)
-	}
-	if e = recoverJails(dir); e != nil {
-		return e
 	}
 	s.live.address = ip
 	if !slices.ContainsFunc(s.Images, func(m Image) bool { return m.Source == "Catalog" }) {
@@ -192,53 +223,104 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 		return fmt.Errorf("saved allocations exceed host capacity: %w", err)
 	}
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
-	var ln net.Listener
-	if socket != "" {
-		ln, e = sshListener(socket, accounts, port, srv, s)
-		if e == nil {
-			log.Printf("VMAN SSH dashboard via %s, forward to 127.0.0.1:%d", socket, port)
-		}
-	} else {
-		site := net.JoinHostPort(host, strconv.Itoa(port))
-		if port == 443 {
-			site = host
-		}
-		if direct.enabled() {
-			ln, e = direct.listen(s, srv, site, net.JoinHostPort(ip, strconv.Itoa(port)))
-		} else {
-			srv.Handler = dashboardHandler(s, "https", site, whois, false)
-			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-				if hello.ServerName != host {
-					return nil, errors.New("expected Tailscale DNS name")
-				}
-				data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
-				if e != nil {
-					return nil, e
-				}
-				cert, e := tls.X509KeyPair(data, data)
-				return &cert, e
-			}}
-			ln, e = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
-		}
-		if e == nil {
-			log.Print("VMAN https://" + site)
-		}
-	}
-	if e != nil {
+	if e = s.attachRuntime(external); e != nil {
 		return e
 	}
-	defer ln.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	done := make(chan struct{})
 	go func() { defer close(done); s.run(ctx) }()
 	tunnels := make(chan struct{})
 	go func() { defer close(tunnels); s.supervise(ctx) }()
-	go func() { <-ctx.Done(); srv.Close() }()
-	if socket != "" {
-		e = srv.Serve(ln)
-	} else {
-		e = srv.ServeTLS(ln, "", "")
+	go func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				srv.Close()
+				return
+			case <-tick.C:
+				if _, _, err := s.live.remote.call(ctx, runtimeRequest{Op: "ping"}); err != nil {
+					if ctx.Err() == nil {
+						log.Printf("runtime disconnected: %v", err)
+					}
+					cancel()
+				}
+			}
+		}
+	}()
+	// Guest recovery under systemd must not wait on a certificate, a
+	// dashboard IP address, or a separately managed Tailscale daemon.
+	listen := func() (net.Listener, error) {
+		if external && direct.enabled() {
+			if err := direct.validate(); err != nil {
+				return nil, err
+			}
+		} else if external && socket == "" {
+			host, ip, e = self()
+			if e != nil {
+				return nil, e
+			}
+			s.Lock()
+			s.live.address = ip
+			s.Unlock()
+		}
+		var ln net.Listener
+		if socket != "" {
+			ln, e = sshListener(socket, accounts, port, srv, s)
+			if e == nil {
+				log.Printf("VMAN SSH dashboard via %s, forward to 127.0.0.1:%d", socket, port)
+			}
+		} else {
+			site := net.JoinHostPort(host, strconv.Itoa(port))
+			if port == 443 {
+				site = host
+			}
+			if direct.enabled() {
+				ln, e = direct.listen(s, srv, site, net.JoinHostPort(ip, strconv.Itoa(port)))
+			} else {
+				srv.Handler = dashboardHandler(s, "https", site, whois, false)
+				srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+					if hello.ServerName != host {
+						return nil, errors.New("expected Tailscale DNS name")
+					}
+					data, e := localGet(hello.Context(), "cert/"+host+"?type=pair")
+					if e != nil {
+						return nil, e
+					}
+					cert, e := tls.X509KeyPair(data, data)
+					return &cert, e
+				}}
+				ln, e = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port)))
+			}
+			if e == nil {
+				log.Print("VMAN https://" + site)
+			}
+		}
+		return ln, e
+	}
+	for ctx.Err() == nil {
+		ln, err := listen()
+		if err != nil {
+			e = err
+			if !external {
+				break
+			}
+			log.Printf("dashboard not ready, retrying in 5s: %v", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		if socket != "" {
+			e = srv.Serve(ln)
+		} else {
+			e = srv.ServeTLS(ln, "", "")
+		}
+		ln.Close()
+		break
 	}
 	cancel()
 	<-done

@@ -184,9 +184,14 @@ func (s *Manager) run(ctx context.Context) {
 		switch v.Phase {
 		case "deleting", "stopped", "failed":
 		case "stopping":
-			v.Phase = "stopped"
-			v.Started = 0
+			if l.running[v.ID] == nil {
+				v.Phase = "stopped"
+				v.Started = 0
+			}
 		default:
+			if l.running[v.ID] != nil {
+				continue
+			}
 			v.Phase = "starting"
 			v.Started = time.Now().Unix()
 		}
@@ -253,6 +258,9 @@ func (s *Manager) run(ctx context.Context) {
 		case <-ticker.C:
 		case <-ctx.Done():
 			jobs.Wait()
+			if l.remote != nil {
+				return
+			}
 			for _, m := range l.running {
 				jobs.Add(1)
 				go func() { defer jobs.Done(); m.Stop() }()
@@ -286,8 +294,12 @@ func (s *Manager) step(id string) {
 	if v.Phase == "stopping" || v.Phase == "deleting" || v.Phase == "rebooting" {
 		if m != nil {
 			s.Unlock()
-			m.Stop()
+			stopErr := m.Stop()
 			s.Lock()
+			if stopErr != nil {
+				s.find(id).Problem = "Waiting for runtime to confirm shutdown"
+				return
+			}
 			delete(l.running, id)
 			delete(l.last, id)
 			v = s.find(id)
@@ -357,6 +369,7 @@ func (s *Manager) step(id string) {
 			return
 		}
 		boot := microvm.Boot{Resolve: s.resolver(v.Account), Base: l.dir, Disk: s.disk(id), CPU: v.CPU, RAM: v.RAM, UID: p.UID, Seed: seed.Config{ID: id, Name: nodeName(v.Name, id), Secret: randomSecret(), Keys: slices.Clone(p.Keys)}}
+		active := spec(*v, p)
 		a := *s.profile(v.Account)
 		enroll := a.Client != "" && p.Node == ""
 		s.Unlock()
@@ -364,7 +377,21 @@ func (s *Manager) step(id string) {
 		if enroll {
 			boot.Seed.AuthKey, e = a.enroll()
 		}
-		if e == nil {
+		if e == nil && l.remote != nil {
+			res, _, err := l.remote.call(context.Background(), runtimeRequest{Op: "boot", Spec: active, Seed: boot.Seed})
+			if err != nil && res.Error == "" {
+				// A lost acknowledgement may mean a running VM. Keep its disk
+				// reserved until the runtime confirms the guest state.
+				s.Lock()
+				l.running[id] = l.remote.guest(id)
+				s.find(id).Problem = "Waiting for runtime to confirm boot"
+				return
+			}
+			e = err
+			if e == nil {
+				m = l.remote.guest(id)
+			}
+		} else if e == nil {
 			m, e = l.launch(boot)
 		}
 		s.Lock()

@@ -405,3 +405,14 @@ test("direct sign-in exchanges the code for a tab session", async () => {
     vi.stubGlobal("fetch", original);
   }
 });
+
+test("owner can toggle startup in preview without touching system services", async () => {
+  await show("settings");
+  const check = () => screen.getByRole("checkbox", { name: "Start VMAN on boot" });
+  expect(check().checked).toBe(false);
+  fireEvent.click(check());
+  await waitFor(() => expect(check().checked).toBe(true));
+  await waitFor(() => expect(check().disabled).toBe(false));
+  fireEvent.click(check());
+  await waitFor(() => expect(check().checked).toBe(false));
+});
