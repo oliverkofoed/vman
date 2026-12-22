@@ -23,13 +23,14 @@ import (
 // The runtime owns Firecracker, its logs, and the userspace network. Only
 // non-secret identity fields cross the attach boundary back to the controller.
 type machineSpec struct {
+	Mode, Pins                   string
 	ID, Account, Name, PrivateIP string
 	UID, CPU, RAM                int
 	Expires                      int64
 }
 
 func spec(v VM, p *plan) machineSpec {
-	return machineSpec{v.ID, v.Account, v.Name, v.PrivateIP, p.UID, v.CPU, v.RAM, v.Expires}
+	return machineSpec{v.CPUMode, v.PinnedCPUs, v.ID, v.Account, v.Name, v.PrivateIP, p.UID, v.CPU, v.RAM, v.Expires}
 }
 
 type runtimeRequest struct {
@@ -39,6 +40,7 @@ type runtimeRequest struct {
 	Seed            seed.Config
 }
 type runtimeReply struct {
+	CPUs           *cpuTopology
 	Error, Session string
 	Missing        bool
 	Running        []machineSpec
@@ -50,7 +52,9 @@ type guestProcess struct {
 	microvm.Instance
 }
 type vmRuntime struct {
-	dir string
+	cpus  cpuTopology
+	cpuMu sync.Mutex
+	dir   string
 	// Attach waits for mutations from a disconnected controller and fences
 	// delayed requests from that session before returning the running set.
 	gate    sync.RWMutex
@@ -83,6 +87,8 @@ func (r *vmRuntime) boot(q runtimeRequest) error {
 	if s.Expires != 0 && s.Expires <= time.Now().Unix() {
 		return errors.New("VM expired")
 	}
+	r.cpuMu.Lock()
+	defer r.cpuMu.Unlock()
 	// Reserve the ID before launching, without blocking DNS and peer traffic
 	// for every other machine while Firecracker starts.
 	r.mu.Lock()
@@ -97,7 +103,7 @@ func (r *vmRuntime) boot(q runtimeRequest) error {
 	g := &guestProcess{machineSpec: s, ready: make(chan struct{})}
 	r.guests[s.ID] = g
 	r.mu.Unlock()
-	m, err := r.launch(microvm.Boot{Base: r.dir, Disk: r.dir + "/disks/" + s.ID + ".ext4", CPU: s.CPU, RAM: s.RAM, UID: s.UID, Seed: q.Seed, Resolve: r.resolve(s.Account)})
+	m, err := r.launchPlaced(s, microvm.Boot{Base: r.dir, Disk: r.dir + "/disks/" + s.ID + ".ext4", CPU: s.CPU, RAM: s.RAM, UID: s.UID, Seed: q.Seed, Resolve: r.resolve(s.Account)})
 	r.mu.Lock()
 	g.Instance = m
 	if err != nil {
@@ -124,11 +130,16 @@ func (r *vmRuntime) boot(q runtimeRequest) error {
 	return nil
 }
 func (r *vmRuntime) forget(g *guestProcess) {
+	r.cpuMu.Lock()
+	defer r.cpuMu.Unlock()
 	r.mu.Lock()
-	if r.guests[g.ID] == g {
-		delete(r.guests, g.ID)
+	if r.guests[g.ID] != g {
+		r.mu.Unlock()
+		return
 	}
+	delete(r.guests, g.ID)
 	r.mu.Unlock()
+	r.rebalance()
 }
 
 func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error) {
@@ -140,6 +151,7 @@ func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error
 		}
 		r.session = randomSecret()
 		res.Session = r.session
+		res.CPUs = &r.cpus
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		for _, g := range r.guests {
@@ -293,7 +305,14 @@ func runRuntime(ctx context.Context, dir string, inherited bool) error {
 	}
 	defer ln.Close()
 	startup.Close()
-	r := vmRuntime{dir: dir, guests: map[string]*guestProcess{}, launch: microvm.Launch}
+	topo, err := hostCPUs()
+	if err != nil {
+		return err
+	}
+	if len(topo.Allowed) == 0 {
+		return errors.New("empty runtime CPU set")
+	}
+	r := vmRuntime{cpus: topo, dir: dir, guests: map[string]*guestProcess{}, launch: microvm.Launch}
 	return r.serve(ctx, ln)
 }
 
@@ -426,6 +445,13 @@ func (s *Manager) attachRuntime(external bool) error {
 	}
 	if res.Session == "" {
 		return errors.New("runtime protocol mismatch")
+	}
+	if res.CPUs == nil {
+		return errors.New("CPU scheduling requires a runtime upgrade. Stop all guests before restarting the runtime")
+	}
+	l.cpus = *res.CPUs
+	if len(l.cpus.Allowed) > 0 {
+		l.capacity.CPU = min(l.capacity.CPU, len(l.cpus.Allowed))
 	}
 	r.session = res.Session
 	for _, active := range res.Running {

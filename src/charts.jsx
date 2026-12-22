@@ -442,7 +442,7 @@ export default function Performance({ vm, account }) {
                   ? actual +
                     " of " +
                     caps[0] +
-                    (who || vm ? " vCPUs" : " cores")
+                    (who || vm ? " vCPUs" : " logical CPUs")
                   : i === 1
                     ? round(curr.v[i]) + "% of " + caps[1] + " GiB"
                     : i === 2

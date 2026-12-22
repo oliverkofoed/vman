@@ -31,20 +31,24 @@ type Resources struct {
 	Disk int `json:"diskGiB"`
 }
 type Account struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Email    string   `json:"email"`
-	Tail     string   `json:"tail"`
-	Keys     []string `json:"keys"`
-	Domains  []string `json:"domains"`
-	Reserved [3]bool  `json:"reserved"`
+	MaxCPUMode string   `json:"maxCpuMode,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Email      string   `json:"email"`
+	Tail       string   `json:"tail"`
+	Keys       []string `json:"keys"`
+	Domains    []string `json:"domains"`
+	Reserved   [3]bool  `json:"reserved"`
 	Resources
 }
 type Runtime struct {
-	PrivateIP string `json:"privateIp,omitempty"`
-	Phase     string `json:"phase,omitempty"`
-	Problem   string `json:"problem,omitempty"`
-	HostKey   string `json:"hostKey,omitempty"`
+	CPUMode    string `json:"cpuMode"`
+	PinnedCPUs string `json:"pinnedCpus,omitempty"`
+	CPUSlots   int    `json:"cpuSlots,omitempty"`
+	PrivateIP  string `json:"privateIp,omitempty"`
+	Phase      string `json:"phase,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+	HostKey    string `json:"hostKey,omitempty"`
 }
 type VM struct {
 	Runtime
@@ -129,8 +133,8 @@ func (s *Manager) reset() {
 	s.State = State{
 		Host: "atlas-01", Factor: 2, Reserve: Resources{4, 8, 128},
 		Accounts: []Account{
-			{owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
-			{"alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
+			{dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
+			{reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
 		},
 		Images: []Image{
 			{"debian-stable", "Debian 13", "Debian", "13.2", "438 MB", true, "", "Catalog", []string{"13.1"}},
@@ -166,6 +170,7 @@ func (s *Manager) reset() {
 		}
 		s.VMs = append(s.VMs, v)
 	}
+	s.normalizeModes()
 	for i, k := range []string{"Started", "Route published", "Stopped", "Rebooted", "Created", "Image cached", "Started", "Stopped", "Started"} {
 		v := s.VMs[[]int{4, 1, 8, 0, 5, 7, 3, 10, 6}[i]]
 		e := Event{now - int64([]int{15335, 16800, 24200, 28800, 347000, 372000, 410000, 601200, 810000}[i]), v.Account, k, v.Name, v.ID}
@@ -243,7 +248,14 @@ func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, fact
 			if used > limit {
 				return fmt.Errorf("%s needs %d more %s than the account limit", a.Name, used-limit, label)
 			}
-			if a.Reserved[i] {
+			if i == 0 {
+				held, usedShared, err := cpuUsage(a, vms)
+				if err != nil {
+					return err
+				}
+				pool -= held
+				shared += usedShared
+			} else if a.Reserved[i] {
 				pool -= limit
 			} else {
 				shared += used
@@ -263,7 +275,8 @@ func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, fact
 }
 
 type Action struct {
-	Enabled      *bool `json:"enabled"`
+	CPUMode      string `json:"cpuMode"`
+	Enabled      *bool  `json:"enabled"`
 	staged       string
 	size         int64
 	ClientID     string `json:"clientId"`
@@ -350,7 +363,15 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		}
 		s.record("Updated boot settings", s.Host, q.Actor, "")
 		return nil, nil
+	case "cpu-mode":
+		return s.changeCPU(q.ID, a.ID, q.CPUMode, admin)
 	case "create":
+		if q.CPUMode == "" {
+			q.CPUMode = a.defaultMode()
+		}
+		if err := a.permits(q.CPUMode); err != nil {
+			return nil, err
+		}
 		if !hostname.MatchString(q.Name) {
 			return nil, errors.New("Use a lowercase VM name with letters, digits and internal hyphens")
 		}
@@ -385,6 +406,10 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			fingerprint = ssh.FingerprintSHA256(pub)
 		}
 		v := VM{Runtime{}, fingerprint, "vm-" + strconv.Itoa(s.next), q.Name, q.Image, a.ID, fmt.Sprintf("100.82.%d.%d", 14+s.next/250, 1+s.next%250), now, now, expiry, q.Resources}
+		v.CPUMode = q.CPUMode
+		if err := s.place(&v); err != nil {
+			return nil, err
+		}
 		if err := s.capacity(s.Accounts, append(slices.Clone(s.VMs), v), s.Reserve, s.Factor); err != nil {
 			return nil, err
 		}
@@ -411,9 +436,12 @@ func (s *Manager) applyAction(q Action) (any, error) {
 					return nil, nil
 				}
 				if q.Op == "stop" {
-					v.Started = 0
+					v.releaseCPU()
 				} else {
 					v.Started = now
+					if err := s.place(&v); err != nil {
+						return nil, err
+					}
 				}
 				list := slices.Clone(s.VMs)
 				list[i] = v
@@ -539,6 +567,7 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			list[i].Email = p.Email
 			list[i].Resources = p.Resources
 			list[i].Reserved = p.Reserved
+			list[i].MaxCPUMode = p.MaxCPUMode
 		}
 		if err := s.capacity(list, s.VMs, s.Reserve, s.Factor); err != nil {
 			return nil, err

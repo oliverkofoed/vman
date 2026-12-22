@@ -24,6 +24,8 @@ import {
   Badge,
   Empty,
   hardware,
+  cpuModes,
+  cpuLabels,
 } from "./ui";
 const confirmations = {
   "revoke-agent": [
@@ -135,8 +137,57 @@ function Sizing({ initial, host = false, policy, set }) {
     </div>
   );
 }
+function CPUChoice({ account, mode, set }) {
+  const { data } = useApp();
+  const modes = cpuModes(account);
+  return (
+    <div className="field cpu-choice">
+      CPU mode
+      <Segments
+        label="CPU mode"
+        values={modes.map((m) => cpuLabels[m])}
+        value={cpuLabels[mode]}
+        onChange={(v) => set(v.toLowerCase())}
+      />
+      <small>
+        {mode === "dedicated"
+          ? data.wholeCores === 0
+            ? "No complete cores are available on this host."
+            : "One core per vCPU. VMAN keeps sibling threads out of other VMs and prefers one NUMA node."
+          : mode === "reserved"
+            ? "Each vCPU reserves a slot in a separate CPU pool. Linux schedules the work."
+            : "Shares host CPUs with other VMs. The shared pool allows " +
+              data.factor +
+              "× allocation."}
+      </small>
+    </div>
+  );
+}
+
+function ChangeCPU({ vm }) {
+  const { accountById, run } = useApp();
+  const account = accountById(vm.account);
+  const [mode, set] = useState(
+    cpuModes(account).includes(vm.cpuMode) ? vm.cpuMode : "shared",
+  );
+  return (
+    <Form
+      label="Save changes"
+      submit={() => run("cpu-mode", { id: vm.id, cpuMode: mode })}
+    >
+      <CPUChoice account={account} mode={mode} set={set} />
+      <div className="note">
+        {vm.name} needs {vm.vcpus} vCPUs. VMAN assigns CPUs when the VM starts.
+      </div>
+    </Form>
+  );
+}
+
 function Create({ image }) {
   const { images, actor, run, vms, data } = useApp();
+  const [cpuMode, setMode] = useState(
+    actor.reserved[0] ? "reserved" : "shared",
+  );
   const [choice, choose] = useState(image || images[0]),
     [ttl, setTtl] = useState("");
   const [key] = useState(() => crypto.randomUUID());
@@ -152,12 +203,15 @@ function Create({ image }) {
     <Form
       label="Create VM"
       disabled={
-        !choice || !!data.unavailable || (!!data.actor && !actor.keys?.length)
+        !choice ||
+        (cpuMode === "dedicated" && data.wholeCores === 0) ||
+        !!data.unavailable ||
+        (!!data.actor && !actor.keys?.length)
       }
       submit={async (f) => {
         const v = await run(
           "create",
-          { name: f.name, image: choice.id, ...sizes(f), ttl },
+          { name: f.name, image: choice.id, ...sizes(f), cpuMode, ttl },
           key,
         );
         location.hash = "vm/" + v.id;
@@ -218,6 +272,7 @@ function Create({ image }) {
           {remaining[2]} GiB disk
         </small>
       </div>
+      <CPUChoice account={actor} mode={cpuMode} set={setMode} />
       <label className="field">
         Lifetime
         <Select label="Lifetime" value={ttl} onChange={setTtl}>
@@ -465,6 +520,15 @@ function RouteForm({ route, vm }) {
 function Person({ account }) {
   const { run, data } = useApp();
   const [reserve, set] = useState(account?.reserved || [false, false, false]);
+  const owner = account && ["oliver", "owner"].includes(account.id);
+  const [permission, setPermission] = useState(
+    account?.maxCpuMode || (account?.reserved[0] ? "reserved" : "shared"),
+  );
+  const limit = owner
+    ? "dedicated"
+    : reserve[0] && permission === "shared"
+      ? "reserved"
+      : permission;
   return (
     <Form
       label={account ? "Save changes" : "Create invitation"}
@@ -475,6 +539,7 @@ function Person({ account }) {
             name: f.name,
             email: f.email,
             reserved: reserve,
+            maxCpuMode: limit,
             ...sizes(f),
           },
         })
@@ -494,6 +559,24 @@ function Person({ account }) {
         set={set}
         initial={account || { vcpus: 8, ramGiB: 16, diskGiB: 100 }}
       />
+      {!owner && (
+        <label className="field">
+          Allowed CPU modes
+          <Select
+            label="Allowed CPU modes"
+            value={limit}
+            onChange={setPermission}
+          >
+            {!reserve[0] && <option value="shared">Shared only</option>}
+            <option value="reserved">Shared and reserved</option>
+            <option value="dedicated">Shared, reserved and dedicated</option>
+          </Select>
+          <small>
+            Applies to this account and its API tokens. Dedicated vCPUs also use
+            their sibling threads on the host.
+          </small>
+        </label>
+      )}
       <div className="note">
         Reserved capacity is guaranteed. Shared resources depend on pool
         availability.
@@ -594,6 +677,7 @@ export default function Dialogs({ modal }) {
   const { run, close, actor, data } = useApp();
   const titles = {
     create: "Create VM",
+    "cpu-mode": "Change CPU mode",
     "add-image": "Add image",
     route: p.route ? "Edit route" : "Publish route",
     domain: "Connect domain",
@@ -611,6 +695,8 @@ export default function Dialogs({ modal }) {
   const title = type === "confirm" ? action[0] : titles[type];
   function content() {
     switch (type) {
+      case "cpu-mode":
+        return <ChangeCPU {...p} />;
       case "create":
         return <Create {...p} />;
       case "add-image":

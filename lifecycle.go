@@ -154,9 +154,20 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 		if v.Started == 0 {
 			list := slices.Clone(s.VMs)
 			list[i].Started = time.Now().Unix()
+			for _, a := range s.Accounts {
+				if a.ID == v.Account {
+					if err := a.permits(v.CPUMode); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if err := s.place(&list[i]); err != nil {
+				return nil, err
+			}
 			if e := s.capacity(s.Accounts, list, s.Reserve, s.Factor); e != nil {
 				return nil, e
 			}
+			*v = list[i]
 		}
 		v.Started = time.Now().Unix()
 		v.Phase = "starting"
@@ -186,7 +197,7 @@ func (s *Manager) run(ctx context.Context) {
 		case "stopping":
 			if l.running[v.ID] == nil {
 				v.Phase = "stopped"
-				v.Started = 0
+				v.releaseCPU()
 			}
 		default:
 			if l.running[v.ID] != nil {
@@ -284,7 +295,7 @@ func (s *Manager) step(id string) {
 		if v == nil || v.Phase == "deleting" {
 			return
 		}
-		v.Started = 0
+		v.releaseCPU()
 		v.Phase = "failed"
 		v.Problem = err.Error()
 		s.record("Failed", v.Name, v.Account, id)
@@ -328,7 +339,7 @@ func (s *Manager) step(id string) {
 			v.Phase = "starting"
 			v.Started = time.Now().Unix()
 		default:
-			v.Started = 0
+			v.releaseCPU()
 			v.Phase = "stopped"
 			s.record("Stopped", v.Name, v.Account, id)
 		}

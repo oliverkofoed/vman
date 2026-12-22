@@ -68,6 +68,7 @@ func (s *Manager) openInventory(dir string) error {
 		return errors.New("invalid VMAN preview inventory")
 	}
 	s.State = disk.State
+	s.normalizeModes()
 	s.next = disk.Next
 	return s.expire()
 }

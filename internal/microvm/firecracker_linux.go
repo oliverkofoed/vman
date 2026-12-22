@@ -156,7 +156,7 @@ func Launch(b Boot) (Instance, error) {
 	log := &limited{w: f, left: 2 << 20}
 	cmd.Stdout = log
 	cmd.Stderr = log
-	if e = cmd.Start(); e != nil {
+	if e = startOnCPUs(cmd, b.CPUs); e != nil {
 		f.Close()
 		return nil, e
 	}
@@ -167,6 +167,13 @@ func Launch(b Boot) (Instance, error) {
 	case <-m.done:
 		return nil, errors.New("Firecracker exited during startup, inspect the VM log")
 	case <-time.After(300 * time.Millisecond):
+		if len(b.CPUs) > 0 {
+			if err := m.affinity(b.CPUs, b.Pins, b.CPU); err != nil {
+				cmd.Process.Kill()
+				<-m.done
+				return nil, err
+			}
+		}
 		return m, nil
 	}
 }

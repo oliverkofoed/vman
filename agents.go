@@ -176,6 +176,19 @@ func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	case r.Method == "POST" && len(parts) == 4 && parts[3] == "cpu-mode":
+		if g != nil && !g.Power {
+			reject(w, 403, "Power controls disabled")
+			return
+		}
+		var payload struct {
+			CPUMode string `json:"cpuMode"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&payload) != nil {
+			reject(w, 400, "Invalid CPU mode request")
+			return
+		}
+		q = Action{Op: "cpu-mode", ID: current.ID, CPUMode: payload.CPUMode}
 	case r.Method == "POST" && len(parts) == 4 && slices.Contains([]string{"start", "stop", "reboot"}, parts[3]):
 		if g != nil && !g.Power {
 			reject(w, 403, "Power controls disabled")

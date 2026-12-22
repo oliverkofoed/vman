@@ -1256,6 +1256,20 @@ textarea {
 .field .segments {
   align-self: flex-start;
 }
+.cpu-choice .segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-self: stretch;
+}
+.cpu-choice .segments button {
+  justify-content: center;
+  height: 32px;
+}
+.cpu-choice small {
+  line-height: 1.5;
+  font-weight: 400;
+}
 .sizing {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

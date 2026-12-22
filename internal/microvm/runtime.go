@@ -13,6 +13,7 @@ type Boot struct {
 	Base, Disk    string
 	CPU, RAM, UID int
 	Seed          seed.Config
+	CPUs, Pins    []int
 }
 type Instance interface {
 	UDP(int) (net.Conn, error)

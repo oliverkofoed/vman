@@ -155,10 +155,21 @@ test("create, stop and start VM", async () => {
   fireEvent.change(dialog.getByPlaceholderText("e.g. web-03"), {
     target: { value: "react-test" },
   });
+  fireEvent.click(dialog.getByRole("button", { name: "Dedicated" }));
+  expect(dialog.getByText(/One core per vCPU/)).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Create VM" }));
   await screen.findByText("VM created");
   await waitFor(() => expect(location.hash).toMatch(/#vm\//));
+  expect(await screen.findByText("Pinned host CPUs")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Change CPU mode" }),
+  );
+  const edit = within(screen.getByRole("dialog"));
+  fireEvent.click(edit.getByRole("button", { name: "Reserved" }));
+  fireEvent.click(edit.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByText("Reserved")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Start" }));
   expect(await screen.findByRole("button", { name: "Reboot" })).toBeTruthy();
 });
@@ -321,6 +332,14 @@ test("switch account hides other users and admin controls", async () => {
   await screen.findByRole("link", { name: "design-studio" });
   expect(screen.queryByText("web-01")).toBeNull();
   expect(screen.queryByText("Accounts")).toBeNull();
+  fireEvent.click(button("Create VM"));
+  const modes = within(screen.getByRole("group", { name: "CPU mode" }));
+  expect(modes.queryByRole("button", { name: "Dedicated" })).toBeNull();
+  expect(
+    modes
+      .getByRole("button", { name: "Reserved" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 test("live state uses authenticated identity and only real controls", async () => {
@@ -408,7 +427,8 @@ test("direct sign-in exchanges the code for a tab session", async () => {
 
 test("owner can toggle startup in preview without touching system services", async () => {
   await show("settings");
-  const check = () => screen.getByRole("checkbox", { name: "Start VMAN on boot" });
+  const check = () =>
+    screen.getByRole("checkbox", { name: "Start VMAN on boot" });
   expect(check().checked).toBe(false);
   fireEvent.click(check());
   await waitFor(() => expect(check().checked).toBe(true));

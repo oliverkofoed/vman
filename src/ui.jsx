@@ -19,6 +19,18 @@ export const useApp = () => useContext(AppContext);
 export const cx = (...a) => a.filter(Boolean).join(" ");
 export const resources = ["vcpus", "ramGiB", "diskGiB"];
 export const units = ["vCPUs", "GiB RAM", "GiB disk"];
+export const cpuLabels = {
+  shared: "Shared",
+  reserved: "Reserved",
+  dedicated: "Dedicated",
+};
+export function cpuModes(account) {
+  const max = ["owner", "oliver"].includes(account.id)
+    ? "dedicated"
+    : account.maxCpuMode || (account.reserved[0] ? "reserved" : "shared");
+  const modes = Object.keys(cpuLabels);
+  return modes.slice(0, modes.indexOf(max) + 1);
+}
 export const hardware = [64, 512, 8192];
 export const total = (vms, k) =>
   vms.reduce((n, v) => n + (v.started || k === "diskGiB" ? v[k] : 0), 0);

@@ -6,11 +6,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
+	"golang.org/x/sys/unix"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -130,8 +134,30 @@ func TestRuntimeKVM(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(nil)
 	signer, _ := ssh.NewSignerFromKey(key)
 	manager := controller()
-	action(Action{Op: "create", Name: "restart-test", Image: "debian-stable", SSHPublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Resources: Resources{1, 1, 4}, TTL: "10m"})
-	v := wait("running")
+	create := func(name, mode string, n int) VM {
+		action(Action{Op: "create", Name: name, CPUMode: mode, Image: "debian-stable", SSHPublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Resources: Resources{n, 1, 4}, TTL: "10m"})
+		return wait("running")
+	}
+	cpuTest := os.Getenv("VMAN_TEST_CPU") == "1"
+	var v VM
+	if cpuTest {
+		shared := create("shared-test", sharedCPU, 1)
+		reserved := create("reserved-test", reservedCPU, 2)
+		v = create("restart-test", dedicatedCPU, 2)
+		checkPlacement(t, dir, shared, reserved, v)
+		action(Action{Op: "delete", ID: reserved.ID})
+		action(Action{Op: "delete", ID: shared.ID})
+		for _, guest := range []VM{shared, reserved} {
+			for i := 0; i < 45; i++ {
+				if _, err := os.Stat(dir + "/disks/" + guest.ID + ".ext4"); os.IsNotExist(err) {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+		}
+	} else {
+		v = create("restart-test", "", 1)
+	}
 	stop(manager)
 	connect := func() *ssh.Client {
 		// Exercise the runtime during a controller outage. The next controller
@@ -184,6 +210,9 @@ func TestRuntimeKVM(t *testing.T) {
 	if wait("running").Started != v.Started || shell(sshClient, "cat /proc/sys/kernel/random/boot_id") != bootID {
 		t.Fatal("VM restarted")
 	}
+	if cpuTest {
+		checkPlacement(t, dir, v)
+	}
 	t.Log("same SSH connection and guest boot ID across controller crash and reattach")
 	stop(manager)
 	sshClient.Close()
@@ -199,10 +228,18 @@ func TestRuntimeKVM(t *testing.T) {
 		t.Fatal("failed cold boot recovery")
 	}
 	fresh.Close()
+	if cpuTest {
+		checkPlacement(t, dir, v)
+	}
 	t.Log("cold boot restored disk and SSH identity with new boot ID")
 	manager = controller()
 	action(Action{Op: "stop", ID: v.ID})
-	wait("stopped")
+	if stopped := wait("stopped"); stopped.PinnedCPUs != "" {
+		t.Fatal("pins not released")
+	}
+	if cpuTest {
+		action(Action{Op: "cpu-mode", ID: v.ID, CPUMode: sharedCPU})
+	}
 	stop(manager)
 	stop(proc)
 	runtime()
@@ -211,4 +248,69 @@ func TestRuntimeKVM(t *testing.T) {
 		t.Fatal("stopped guest came back")
 	}
 	t.Log("stopped guest stayed stopped")
+}
+
+// Verify the masks the kernel actually applied, including non-vCPU threads.
+func checkPlacement(t *testing.T, dir string, vms ...VM) {
+	t.Helper()
+	topo, err := hostCPUs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var specs []machineSpec
+	for _, v := range vms {
+		specs = append(specs, spec(v, &plan{}))
+	}
+	pools, err := topo.pools(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range vms {
+		f, e := os.Stat(dir + "/jails/firecracker/" + v.ID + "/root/firecracker")
+		if e != nil {
+			t.Fatal(e)
+		}
+		var pid string
+		procs, _ := filepath.Glob("/proc/[0-9]*/exe")
+		for _, p := range procs {
+			if binary, e := os.Stat(p); e == nil && os.SameFile(f, binary) {
+				pid = filepath.Dir(p)
+				break
+			}
+		}
+		if pid == "" {
+			t.Fatal("Firecracker PID missing")
+		}
+		tasks, _ := filepath.Glob(pid + "/task/*")
+		seen := 0
+		for _, task := range tasks {
+			tid, _ := strconv.Atoi(filepath.Base(task))
+			comm, _ := os.ReadFile(task + "/comm")
+			want := pools.mask(specs[i])
+			if n, ok := strings.CutPrefix(strings.TrimSpace(string(comm)), "fc_vcpu "); ok {
+				seen++
+				if v.CPUMode == dedicatedCPU {
+					index, _ := strconv.Atoi(n)
+					want = []int{pools.pins[v.ID][index]}
+				}
+			}
+			var mask unix.CPUSet
+			if err := unix.SchedGetaffinity(tid, &mask); err != nil {
+				t.Fatal(err)
+			}
+			var actual []int
+			for _, id := range topo.Allowed {
+				if mask.IsSet(id) {
+					actual = append(actual, id)
+				}
+			}
+			if !slices.Equal(actual, want) {
+				t.Fatalf("%s %s allowed %v, want %v", v.Name, comm, actual, want)
+			}
+			t.Log(fmt.Sprintf("%s %s allowed %v", v.CPUMode, strings.TrimSpace(string(comm)), actual))
+		}
+		if seen != v.CPU {
+			t.Fatal("missing vCPU threads")
+		}
+	}
 }

@@ -52,6 +52,7 @@ type snapshot struct {
 	Private     private
 }
 type production struct {
+	cpus    cpuTopology
 	startup *startupConfig
 	remote  *runtimeClient
 	private
@@ -99,6 +100,7 @@ func (s *Manager) restore(b []byte) error {
 		return errors.New("invalid VMAN store")
 	}
 	s.State = d.State
+	s.normalizeModes()
 	s.next = d.Next
 	s.live.private = d.Private
 	s.requests = d.Requests
@@ -345,12 +347,13 @@ func (s *Manager) view(id string) any {
 		State
 		Actor       string `json:"actor"`
 		Admin       bool   `json:"admin"`
+		WholeCores  int    `json:"wholeCores"`
 		Hardware    [3]int `json:"hardware"`
 		History     any    `json:"history"`
 		Health      any    `json:"health"`
 		Address     string `json:"address"`
 		Unavailable string `json:"unavailable"`
-	}{st, id, id == liveOwner, s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable}
+	}{st, id, id == liveOwner, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

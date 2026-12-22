@@ -26,12 +26,12 @@ func TestRuntimeReconnect(t *testing.T) {
 		t.Setenv("TMPDIR", "/private/tmp")
 	}
 	s := testManager(t)
-	v := VM{ID: "vm-abc", Account: liveOwner, Name: "test", Started: 123, Runtime: Runtime{Phase: "running", PrivateIP: "10.77.0.1"}}
+	v := VM{ID: "vm-abc", Account: liveOwner, Name: "test", Started: 123, Resources: Resources{1, 1, 4}, Runtime: Runtime{CPUMode: sharedCPU, Phase: "running", PrivateIP: "10.77.0.1"}}
 	s.VMs = []VM{v}
 	p := &plan{UID: 200123, Provisioned: true}
 	s.live.Plans[v.ID] = p
 	g := &fakeGuest{done: make(chan struct{})}
-	r := &vmRuntime{guests: map[string]*guestProcess{}, launch: func(b microvm.Boot) (microvm.Instance, error) { return g, nil }}
+	r := &vmRuntime{cpus: virtualTopology(8), guests: map[string]*guestProcess{}, launch: func(b microvm.Boot) (microvm.Instance, error) { return g, nil }}
 	ln, e := net.Listen("unix", s.live.dir+"/runtime.sock")
 	if e != nil {
 		t.Fatal(e)
@@ -80,8 +80,8 @@ func TestRuntimeReconnect(t *testing.T) {
 }
 func TestRuntimeExpiry(t *testing.T) {
 	g := &fakeGuest{done: make(chan struct{})}
-	r := &vmRuntime{guests: map[string]*guestProcess{}, launch: func(b microvm.Boot) (microvm.Instance, error) { return g, nil }}
-	s := machineSpec{ID: "vm-123", Name: "short", Account: liveOwner, PrivateIP: "10.77.0.2", Expires: time.Now().Unix() + 1}
+	r := &vmRuntime{cpus: virtualTopology(8), guests: map[string]*guestProcess{}, launch: func(b microvm.Boot) (microvm.Instance, error) { return g, nil }}
+	s := machineSpec{CPU: 1, Mode: sharedCPU, ID: "vm-123", Name: "short", Account: liveOwner, PrivateIP: "10.77.0.2", Expires: time.Now().Unix() + 1}
 	if err := r.boot(runtimeRequest{Spec: s, Seed: seed.Config{ID: s.ID}}); err != nil {
 		t.Fatal(err)
 	}

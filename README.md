@@ -81,6 +81,22 @@ The runtime and controller both require access to the same machine directory. To
 3. In **Accounts**, invite your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. For SSH mode, configure the user mapping above. For Tailscale HTTPS mode, separately share the host machine through Tailscale. They configure their own SSH keys and tailnet. The owner can inspect host usage and manage power across accounts.
 4. To publish HTTP services, connect a zone under **Networking** using a Cloudflare token with Zone Read, DNS Edit on that zone and Cloudflare Tunnel Edit on its account. Use a hostname with no conflicting DNS record. VMAN creates a locally managed tunnel for the zone and proxied DNS records for published names. Configure HTTPS enforcement at the Cloudflare edge. Public endpoints need their own application authentication.
 
+## CPU modes
+
+Choose a mode in **Create VM**. To change it later, stop the VM and select **Change CPU mode**. VMAN assigns CPUs on start and releases them on stop, deletion or expiry. A stopped VM keeps its mode and needs available capacity when started again.
+
+| Mode | Scheduling | Host capacity cost |
+| --- | --- | --- |
+| Shared | Linux schedules guests together in the shared pool. | Only this pool uses the host overcommit factor. |
+| Reserved | Linux schedules these VMs on a separate set of logical CPUs sized to their active vCPUs. | One logical CPU per vCPU, with no overcommit. |
+| Dedicated | Each Firecracker vCPU thread is pinned to one complete core. Other VMAN guests are excluded from all sibling threads. | One core per vCPU, including every SMT sibling. |
+
+VMAN selects complete cores available to its runtime, preferring one NUMA node. A two-vCPU dedicated VM on a two-thread-per-core host holds four logical CPUs. Its account uses two vCPUs. Guest details show the assigned Linux CPU IDs and total threads held. CPU affinity applies to this runtime's Firecracker processes. Host processes, interrupts and an outer hypervisor still use their own scheduling policies. Memory placement is independent.
+
+In **Accounts**, the owner sets **Allowed CPU modes** for each member and their tokens. Shared accounts default to shared only. Accounts with reserved CPU quotas default to reserved and can also choose shared. The owner has all modes. An account reservation holds its quota even when idle. Dedicated siblings cost extra host capacity. Stop affected VMs before reducing permissions.
+
+On upgrade from a version without CPU modes, stop the guests and update both the controller and runtime. Existing VMs inherit the account default. VMAN reuses valid pins across controller restarts and checks them against the host topology at cold boot. A guest that cannot be placed fails with a reason instead of running with reduced isolation.
+
 ## Networking
 
 VMAN registers each guest with a unique hostname, verifies its Tailscale identity, then sets the machine name to the VM name. If that name is taken, VMAN tries a short numeric suffix such as `buildbox-1`. Existing guests get the same update when running. VMAN preserves manually assigned machine names. With MagicDNS enabled, use the new name for SSH. The old DNS name stops resolving when the device is renamed. Stopping a VM keeps its registration. Deleting it or letting it expire queues removal by device ID.
@@ -115,7 +131,10 @@ Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or
 | POST /v1/vms/{id}/start | Start from the existing disk |
 | POST /v1/vms/{id}/stop | Shut down and retain the disk |
 | POST /v1/vms/{id}/reboot | Restart |
+| POST /v1/vms/{id}/cpu-mode | Set `{"cpuMode":"dedicated"}` on a stopped VM. Agents need power permission. |
 | DELETE /v1/vms/{id} | Queue deletion of disk and route memberships |
+
+Create requests accept `cpuMode` with `shared`, `reserved` or `dedicated`. Omit it to use the account default. A dedicated VM reports `pinnedCpus` as a comma-separated list in vCPU order and `cpuSlots` as the number of logical CPUs held while active.
 
 Reuse an idempotency key only for retries of one creation. Expiry runs independently of API traffic. Provider cleanup is retried in the background.
 

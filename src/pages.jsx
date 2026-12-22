@@ -45,6 +45,8 @@ import {
   duration,
   space,
   hardware,
+  cpuLabels,
+  cpuModes,
 } from "./ui";
 import Performance, { Spark } from "./charts";
 import { vmHistory } from "./metrics";
@@ -205,6 +207,11 @@ function MachinesTable({ list, compact = false }) {
                   "—"
                 )}
               </div>
+              {!compact && (
+                <small>
+                  {v.vcpus} vCPU · {cpuLabels[v.cpuMode || "shared"]}
+                </small>
+              )}
             </td>
             <td>
               {v.started ? (
@@ -349,11 +356,20 @@ export function Machine({ id }) {
           >
             {vm.started ? "Stop" : "Start"}
           </Button>
-          {vm.started && (
+          {!!vm.started && (
             <Button icon={RotateCw} onClick={() => run("reboot", { id })}>
               Reboot
             </Button>
           )}
+          {!vm.started &&
+            (!vm.phase || ["stopped", "failed"].includes(vm.phase)) && (
+              <Button
+                icon={SlidersHorizontal}
+                onClick={() => open("cpu-mode", { vm })}
+              >
+                Change CPU mode
+              </Button>
+            )}
           <MachineMenu vm={vm} />
         </>
       }
@@ -363,6 +379,18 @@ export function Machine({ id }) {
           {[
             ["Image", img?.name || vm.image],
             ["Allocated", vm.vcpus + " vCPU · " + vm.ramGiB + " GiB RAM"],
+            ["CPU mode", cpuLabels[vm.cpuMode || "shared"]],
+            ...(vm.pinnedCpus
+              ? [
+                  [
+                    "Pinned host CPUs",
+                    vm.pinnedCpus.split(",").join(", ") +
+                      " · " +
+                      vm.cpuSlots +
+                      " threads held",
+                  ],
+                ]
+              : []),
             ["Disk", space(vm.diskGiB)],
             ["Account", who.name],
             ["Uptime", vm.started ? duration(now - vm.started) : "Stopped"],
@@ -723,14 +751,28 @@ export function Accounts() {
                 0,
               ),
               res = data.reserve[k],
+              active = i
+                ? 0
+                : vms.reduce((n, v) => {
+                    if (!v.started || v.cpuMode === "shared") return n;
+                    const covered = data.accounts.find(
+                      (a) => a.id === v.account,
+                    )?.reserved[0]
+                      ? v.vcpus
+                      : 0;
+                    return n + (v.cpuSlots || v.vcpus) - covered;
+                  }, 0),
               pool =
-                ((data.hardware || hardware)[i] - held - res) *
+                ((data.hardware || hardware)[i] - held - active - res) *
                 (i ? 1 : data.factor);
             return (
               <div key={k}>
                 <strong>
                   {(data.hardware || hardware)[i]}{" "}
-                  {["cores", "GiB RAM", "GiB disk"][i]}
+                  {["logical CPUs", "GiB RAM", "GiB disk"][i]}
+                  {!i &&
+                    data.wholeCores != null &&
+                    " · " + data.wholeCores + " cores"}
                 </strong>
                 <div className="track">
                   <span
@@ -741,12 +783,14 @@ export function Accounts() {
                   <span
                     style={{
                       width:
-                        (100 * held) / (data.hardware || hardware)[i] + "%",
+                        (100 * (held + active)) /
+                          (data.hardware || hardware)[i] +
+                        "%",
                     }}
                   />
                 </div>
                 <small>
-                  {res} host · {held} reserved · {pool} shared{" "}
+                  {res} host · {held + active} reserved · {pool} shared{" "}
                   {i ? "" : "vCPUs (" + data.factor + "×)"}
                 </small>
               </div>
@@ -772,7 +816,12 @@ export function Accounts() {
                 {resources.map((k, i) => (
                   <td key={k}>
                     {total(list, k)} <em>/ {a[k]}</em>
-                    <small>{a.reserved[i] ? "Reserved" : "Shared"}</small>
+                    <small>
+                      {a.reserved[i] ? "Reserved" : "Shared"}
+                      {i === 0 &&
+                        cpuModes(a).includes("dedicated") &&
+                        " · Dedicated allowed"}
+                    </small>
                   </td>
                 ))}
                 <td>
@@ -986,7 +1035,8 @@ export function Settings() {
             <div>
               <strong>{data.host}</strong>
               <small>
-                {(data.hardware || hardware)[0]} cores ·{" "}
+                {(data.hardware || hardware)[0]} logical CPUs ·{" "}
+                {data.wholeCores != null && data.wholeCores + " cores · "}
                 {(data.hardware || hardware)[1]} GiB RAM ·{" "}
                 {space((data.hardware || hardware)[2])} · {data.factor}× shared
                 CPU

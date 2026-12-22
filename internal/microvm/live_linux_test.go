@@ -17,7 +17,7 @@ func TestKVM(t *testing.T) {
 	}
 	_, private, _ := ed25519.GenerateKey(nil)
 	signer, _ := ssh.NewSignerFromKey(private)
-	m, e := Launch(Boot{nil, base, base + "/test.ext4", 1, 1, 200001, seed.Config{ID: "vm-test", Name: "smoke", Secret: "test", Keys: []string{string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}}})
+	m, e := Launch(Boot{Base: base, Disk: base + "/test.ext4", CPU: 1, RAM: 1, UID: 200001, Seed: seed.Config{ID: "vm-test", Name: "smoke", Secret: "test", Keys: []string{string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}}})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -1,14 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Clipboard, Plus } from "lucide-react";
-import { Badge, Button, Page, Panel, Table, useApp } from "./ui";
+import { Badge, Button, Page, Panel, Table, useApp, cpuModes } from "./ui";
 
-function instructions(g, token, tail, data) {
+function instructions(g, token, actor, data) {
+  const tail = actor.tail;
   const example = {
     name: "build-01",
     image:
       data.images.find((m) => m.source === "Catalog")?.id ||
       "<catalog-image-id>",
     vcpus: g.vcpus,
+    cpuMode: actor.reserved[0] ? "reserved" : "shared",
     ramGiB: g.ramGiB,
     diskGiB: g.diskGiB,
     ttl: g.lifetime + "h",
@@ -49,6 +51,9 @@ function instructions(g, token, tail, data) {
     "Content-Type: application/json",
     "Idempotency-Key: <unique key per VM, reused on retries>",
     JSON.stringify(example),
+    "Allowed cpuMode values: " +
+      cpuModes(actor).join(", ") +
+      ". Dedicated mode requests one whole core per vCPU.",
     "",
     "Use a unique lowercase name. Replace {id} below with the returned id.",
     "GET    /v1/vms              List VMs",
@@ -58,6 +63,7 @@ function instructions(g, token, tail, data) {
           "POST   /v1/vms/{id}/start   Start",
           "POST   /v1/vms/{id}/stop    Stop and keep the disk",
           "POST   /v1/vms/{id}/reboot  Restart",
+          'POST   /v1/vms/{id}/cpu-mode  Change while stopped with {"cpuMode":"shared"}',
         ]
       : []),
     ...(g.delete
@@ -184,9 +190,7 @@ export function AgentAccess() {
       !g.revoked &&
       g.expires > now,
   );
-  const text = grant
-    ? instructions(grant, issued.secret, actor.tail, data)
-    : "";
+  const text = grant ? instructions(grant, issued.secret, actor, data) : "";
   function display(result) {
     setCopied(false);
     setIssued(result);

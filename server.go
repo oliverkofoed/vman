@@ -219,13 +219,16 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 	if !slices.ContainsFunc(s.Images, func(m Image) bool { return m.Source == "Catalog" }) {
 		log.Print("No catalog installed. Add catalog/images.json or import a VMAN guest image.")
 	}
+	if e = s.attachRuntime(external); e != nil {
+		return e
+	}
+	if err := s.restorePins(); err != nil {
+		return err
+	}
 	if err := s.capacity(s.Accounts, s.VMs, s.Reserve, s.Factor); err != nil {
 		return fmt.Errorf("saved allocations exceed host capacity: %w", err)
 	}
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
-	if e = s.attachRuntime(external); e != nil {
-		return e
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	done := make(chan struct{})
