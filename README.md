@@ -1,6 +1,6 @@
 # VMAN
 
-VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog. [Product spec](SPEC.md) · [HTML spec](SPEC.html)
+VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog. [Product spec](SPEC.md) · [HTML spec](SPEC.html) · [Delivery plan](PLAN.md)
 
 This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before inviting users. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
 
