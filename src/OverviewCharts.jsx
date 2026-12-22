@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef } from "react";
+import { dashboard } from "./dashboard";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import {
   Cpu,
   MemoryStick,
@@ -69,10 +70,51 @@ function band({ bottom, top }, limit) {
   return "M" + upper + "L" + lower + "Z";
 }
 
-function OverviewCharts({ machines, account }) {
+function OverviewCharts({ machines: active, account }) {
   const { now, events, actor, admin, data } = useApp();
   const scope = account || (!admin ? actor : null);
   const [range, setRange] = useState("24h");
+  const [deleted, setDeleted] = useState([]),
+    [archiveID, setID] = useState(""),
+    [archiveError, setArchiveError] = useState("");
+  const step = ranges[range] / 240;
+  const recent = events.find(
+    (e) => e.kind === "Deleted" || e.kind === "Expired",
+  )?.ref;
+  const accountID = scope?.id || "";
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setDeleted([]);
+    setArchiveError("");
+    if (!data.actor) return;
+    async function load() {
+      let offset = 0;
+      const archive = [];
+      do {
+        const page = await dashboard(
+          "history?" +
+            new URLSearchParams({ step, account: accountID, offset }),
+          null,
+          ctrl.signal,
+        );
+        for (const vm of page.archive || [])
+          archive.push({ ...vm, history: page.history[vm.id] || {} });
+        offset = page.next;
+      } while (offset);
+      if (!ctrl.signal.aborted) setDeleted(archive);
+    }
+    load().catch((e) => {
+      if (!ctrl.signal.aborted) setArchiveError(e.message);
+    });
+    return () => ctrl.abort();
+  }, [data.actor, accountID, step, recent]);
+  const archive = (data.actor ? deleted : data.archive || []).filter(
+    (v) =>
+      (!accountID || v.account === accountID) &&
+      v.deleted > now - ranges[range],
+  );
+  const selected = archive.find((v) => v.id === archiveID);
+  const machines = selected ? [selected] : [...active, ...archive];
   const [zoom, setZoom] = useState(null);
   const [expanded, expand] = useState(false);
   const [cursor, setCursor] = useState(null);
@@ -108,7 +150,8 @@ function OverviewCharts({ machines, account }) {
     names.add(v.name);
   }
   const label = (v) =>
-    duplicateNames.has(v.name) ? v.name + " · " + v.id : v.name;
+    (duplicateNames.has(v.name) ? v.name + " · " + v.id : v.name) +
+    (v.deleted ? " · " + v.reason : "");
   const stamps = events.filter(
     (e) =>
       ["Started", "Stopped", "Rebooted", "Created"].includes(e.kind) &&
@@ -203,6 +246,51 @@ function OverviewCharts({ machines, account }) {
           )}
         </div>
       </div>
+      {archiveError && (
+        <div className="error-box">History unavailable · {archiveError}</div>
+      )}
+      {!!archive.length && (
+        <div className="archive-bar">
+          <label>
+            History{" "}
+            <select
+              value={selected?.id || ""}
+              onChange={(e) => {
+                reset();
+                setID(e.target.value);
+              }}
+            >
+              <option value="">All VMs · {archive.length} archived</option>
+              {archive.map((vm) => (
+                <option key={vm.id} value={vm.id}>
+                  {vm.name} · {vm.id} · {vm.reason}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected && (
+            <small>
+              {selected.reason}{" "}
+              {new Date(selected.deleted * 1000).toLocaleString()} ·{" "}
+              {selected.vcpus} vCPU · {selected.ramGiB} GiB RAM ·{" "}
+              {selected.diskGiB} GiB disk
+            </small>
+          )}
+        </div>
+      )}
+      {selected && (
+        <details className="archive-bar">
+          <summary>{selected.name} · Allocation history</summary>
+          {(
+            selected.allocations || [{ at: selected.created, ...selected }]
+          ).map((a, i) => (
+            <div key={i}>
+              {new Date(a.at * 1000).toLocaleString()} · {a.vcpus} vCPU ·{" "}
+              {a.ramGiB} GiB RAM · {a.diskGiB} GiB disk
+            </div>
+          ))}
+        </details>
+      )}
       {!machines.length ? (
         <Empty>No VMs to chart yet.</Empty>
       ) : (
@@ -240,7 +328,13 @@ function OverviewCharts({ machines, account }) {
             const cap = scope
               ? scope[resources[i]]
               : (data.hardware || hardware)[i];
-            const allocated = i < 3 ? total(machines, resources[i]) : null;
+            const allocated =
+              i < 3
+                ? total(
+                    machines.filter((m) => !m.deleted),
+                    resources[i],
+                  )
+                : null;
             const scaleUnit = unit === "GiB" && limit >= 1024 ? 1024 : 1;
             const unitText = scaleUnit === 1024 ? "TiB" : unit;
             const currentUnit =

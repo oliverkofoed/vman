@@ -30,6 +30,12 @@ type profile struct {
 	Zones               map[string]zone
 }
 type plan struct {
+	Source, UserData string
+	SizeChange       *diskChange
+	KeyGrants        []keyGrant
+	Allocations      []Allocation
+	HealthySince     int64
+
 	UID          int
 	Keys         []string
 	Node         string
@@ -52,6 +58,9 @@ type snapshot struct {
 	Private     private
 }
 type production struct {
+	exits     map[string]bool
+	transfers int64
+
 	cpus    cpuTopology
 	startup *startupConfig
 	remote  *runtimeClient
@@ -174,6 +183,16 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 			return nil, e
 		}
 	}
+	// Exclusive controller lock means no disk copy or image transfer can still
+	// be writing these uncommitted staging files.
+	for _, pattern := range []string{"disks/.disk-*", "images/.incoming-*", "tmp/.incoming-*", "tmp/upload-*"} {
+		paths, _ := filepath.Glob(dir + "/" + pattern)
+		for _, path := range paths {
+			if e = os.Remove(path); e != nil && !os.IsNotExist(e) {
+				return nil, e
+			}
+		}
+	}
 	keyPath := dir + "/master.key"
 	key, e := os.ReadFile(keyPath)
 	if os.IsNotExist(e) {
@@ -241,6 +260,12 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 			return nil, errors.New("owner does not match the existing store")
 		}
 	}
+	for _, v := range s.VMs {
+		s.reconcileKeys(v, l.Plans[v.ID])
+	}
+	if e = s.migrateSamples(); e != nil {
+		return nil, e
+	}
 	if e = s.catalog(); e != nil {
 		return nil, e
 	}
@@ -284,7 +309,7 @@ func (s *Manager) measure(v VM, r seed.Report) {
 	}
 	defer tx.Rollback()
 	for _, step := range []int64{15, 360, 2520, 10800} {
-		_, e = tx.Exec(`INSERT INTO samples VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(vm,step,t) DO UPDATE SET cpu=max(cpu,excluded.cpu),ram=max(ram,excluded.ram),disk=max(disk,excluded.disk),rx=max(rx,excluded.rx),tx=max(tx,excluded.tx),rd=max(rd,excluded.rd),wr=max(wr,excluded.wr)`, v.ID, now.Unix()/step*step, step, values[0], values[1], values[2], values[3], values[4], values[5], values[6])
+		_, e = tx.Exec(`INSERT INTO samples VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(vm,step,t) DO UPDATE SET cpu=max(cpu,excluded.cpu),ram=max(ram,excluded.ram),disk=max(disk,excluded.disk),rx=max(rx,excluded.rx),tx=max(tx,excluded.tx),rd=max(rd,excluded.rd),wr=max(wr,excluded.wr),cores=max(cores,excluded.cores),memory=max(memory,excluded.memory),used=max(used,excluded.used)`, v.ID, now.Unix()/step*step, step, values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[0]*float64(v.CPU)/100, values[1]*float64(v.RAM)/100, values[2]*float64(v.Disk)/100)
 		if e != nil {
 			return
 		}
@@ -294,19 +319,19 @@ func (s *Manager) measure(v VM, r seed.Report) {
 	}
 	tx.Commit()
 }
-func (s *Manager) history(vms []VM) map[string]map[string][][8]float64 {
-	h := map[string]map[string][][8]float64{}
+func (s *Manager) history(vms []VM) map[string]map[string][][11]float64 {
+	h := map[string]map[string][][11]float64{}
 	for _, v := range vms {
-		m := map[string][][8]float64{}
+		m := map[string][][11]float64{}
 		h[v.ID] = m
-		rows, e := s.live.db.Query("SELECT step,t,cpu,ram,disk,rx,tx,rd,wr FROM samples WHERE vm=? ORDER BY step,t", v.ID)
+		rows, e := s.live.db.Query("SELECT step,t,cpu,ram,disk,rx,tx,rd,wr,cores,memory,used FROM samples WHERE vm=? ORDER BY step,t", v.ID)
 		if e != nil {
 			continue
 		}
 		for rows.Next() {
-			var p [8]float64
+			var p [11]float64
 			var step int
-			if rows.Scan(&step, &p[0], &p[1], &p[2], &p[3], &p[4], &p[5], &p[6], &p[7]) == nil {
+			if rows.Scan(&step, &p[0], &p[1], &p[2], &p[3], &p[4], &p[5], &p[6], &p[7], &p[8], &p[9], &p[10]) == nil {
 				key := fmt.Sprint(step)
 				m[key] = append(m[key], p)
 			}
@@ -326,6 +351,7 @@ func filter[T any](items []T, keep func(T) bool) []T {
 }
 func (s *Manager) view(id string) any {
 	st := s.State
+	st.Archive = nil
 	if id == liveOwner {
 		st.Startup = s.live.startup.status()
 	}
@@ -337,6 +363,16 @@ func (s *Manager) view(id string) any {
 	st.Routes = filter(st.Routes, func(a Route) bool { return a.Account == id })
 	st.Agents = filter(st.Agents, func(a Grant) bool { return a.Account == id })
 	st.Tokens = filter(st.Tokens, func(a Token) bool { return a.Account == id })
+	free, _ := freeBytes(s.live.dir)
+	for i := range st.VMs {
+		v := &st.VMs[i]
+		if f, e := os.Stat(s.disk(v.ID)); e == nil {
+			if stat, ok := f.Sys().(*syscall.Stat_t); ok {
+				v.DiskBytes = stat.Blocks * 512
+			}
+			v.DiskReady = f.Size() == int64(v.Disk)<<30 && v.Phase != "resizing"
+		}
+	}
 	health := map[string]bool{}
 	for _, r := range st.Routes {
 		for _, t := range r.Targets {
@@ -353,7 +389,8 @@ func (s *Manager) view(id string) any {
 		Health      any    `json:"health"`
 		Address     string `json:"address"`
 		Unavailable string `json:"unavailable"`
-	}{st, id, id == liveOwner, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable}
+		FreeBytes   int64  `json:"freeBytes"`
+	}{st, id, id == liveOwner, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

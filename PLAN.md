@@ -1,6 +1,6 @@
 # VMAN delivery plan
 
-Proposed changes for the single-host Go executable and embedded React dashboard. Each milestone should ship independently. The defaults below are recommendations.
+The eight features below are implemented in the single-host Go executable and embedded React dashboard. See [Guest operations](README.md#guest-operations) for rollout instructions, supported filesystems and guest requirements. Release checks describe test scenarios, including storage configurations that require dedicated test hardware.
 
 | Order | What users get | Why this order |
 | --- | --- | --- |

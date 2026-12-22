@@ -134,6 +134,10 @@ func TestRuntimeKVM(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(nil)
 	signer, _ := ssh.NewSignerFromKey(key)
 	manager := controller()
+	if img := os.Getenv("VMAN_TEST_FEATURES"); img != "" {
+		exerciseGuest(t, dir, sock, api, img, signer, action, wait, status, func() { stop(manager) }, func() { manager = controller() })
+		return
+	}
 	create := func(name, mode string, n int) VM {
 		action(Action{Op: "create", Name: name, CPUMode: mode, Image: "debian-stable", SSHPublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Resources: Resources{n, 1, 4}, TTL: "10m"})
 		return wait("running")

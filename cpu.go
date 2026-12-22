@@ -219,6 +219,12 @@ func cpuUsage(a Account, vms []VM) (held, shared int, err error) {
 func (s *Manager) normalizeModes() {
 	for i := range s.VMs {
 		v := &s.VMs[i]
+		if v.DiskPolicy == "" {
+			v.DiskPolicy = "thin"
+		}
+		if v.Restart == "" {
+			v.Restart = "manual"
+		}
 		if v.CPUMode != "" {
 			continue
 		}

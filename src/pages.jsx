@@ -1,6 +1,10 @@
 import React, { useState } from "react";
 import {
   Plus,
+  SquareTerminal,
+  CopyPlus,
+  UserRoundX,
+  UserRoundCheck,
   ArrowRight,
   Ellipsis,
   Play,
@@ -108,6 +112,28 @@ export function MachineMenu({ vm }) {
       <Item icon={ArrowUpRight} onClick={() => (location.hash = "vm/" + vm.id)}>
         View details
       </Item>
+      {vm.phase === "running" &&
+        actor.id === vm.account &&
+        vm.guestVersion >= 2 && (
+          <Item icon={SquareTerminal} onClick={() => open("terminal", { vm })}>
+            Terminal
+          </Item>
+        )}
+      {(!vm.phase || vm.phase === "stopped") && !vm.started && (
+        <>
+          <Item icon={SlidersHorizontal} onClick={() => open("resize", { vm })}>
+            Resize
+          </Item>
+          {vm.account === actor.id && (!vm.phase || vm.guestVersion >= 2) && (
+            <Item
+              icon={CopyPlus}
+              onClick={() => open("create", { source: vm })}
+            >
+              Clone
+            </Item>
+          )}
+        </>
+      )}
       {vm.started ? (
         <>
           <Item icon={RotateCw} onClick={() => run("reboot", { id: vm.id })}>
@@ -370,6 +396,31 @@ export function Machine({ id }) {
                 Change CPU mode
               </Button>
             )}
+          {actor.id === vm.account &&
+            vm.phase === "running" &&
+            vm.guestVersion >= 2 && (
+              <Button
+                variant="primary"
+                icon={SquareTerminal}
+                onClick={() => open("terminal", { vm })}
+              >
+                Terminal
+              </Button>
+            )}
+          {(!vm.phase || vm.phase === "stopped") && !vm.started && (
+            <>
+              <Button onClick={() => open("resize", { vm })}>Resize</Button>
+              {actor.id === vm.account &&
+                (!vm.phase || vm.guestVersion >= 2) && (
+                  <Button
+                    icon={CopyPlus}
+                    onClick={() => open("create", { source: vm })}
+                  >
+                    Clone
+                  </Button>
+                )}
+            </>
+          )}
           <MachineMenu vm={vm} />
         </>
       }
@@ -391,7 +442,22 @@ export function Machine({ id }) {
                   ],
                 ]
               : []),
-            ["Disk", space(vm.diskGiB)],
+            ["Disk", space(vm.diskGiB) + " · " + (vm.diskPolicy || "thin")],
+            ...(vm.diskBytes != null
+              ? [
+                  [
+                    "Host blocks",
+                    (vm.diskBytes / 2 ** 30).toFixed(2) +
+                      " GiB" +
+                      (vm.copyMethod ? " · " + vm.copyMethod : ""),
+                  ],
+                ]
+              : []),
+            ...(vm.filesystem ? [["Filesystem", vm.filesystem]] : []),
+            ...(vm.initialization
+              ? [["Initialization", vm.initialization]]
+              : []),
+            ...(vm.keyStatus ? [["Managed SSH keys", vm.keyStatus]] : []),
             ["Account", who.name],
             ["Uptime", vm.started ? duration(now - vm.started) : "Stopped"],
             ["Expires", vm.expires ? time(vm.expires) : "Never"],
@@ -407,7 +473,9 @@ export function Machine({ id }) {
         </div>
         <div className="command">
           <OS os="Tailscale" size={18} />
-          {vm.phase && who.tail && vm.started && !vm.ip ? (
+          {vm.tailnetDetached ? (
+            "Tailnet device removed or pending removal"
+          ) : vm.phase && who.tail && vm.started && !vm.ip ? (
             "Waiting for Tailscale"
           ) : !who.tail ? (
             "Connect a tailnet in Settings"
@@ -426,6 +494,69 @@ export function Machine({ id }) {
             </>
           )}
         </div>
+        <div className="recovery">
+          <label>
+            Restart policy{" "}
+            <Select
+              label="Restart policy"
+              value={vm.restartPolicy || "manual"}
+              onChange={(restartPolicy) =>
+                run("restart-policy", { id, restartPolicy })
+              }
+            >
+              <option value="manual">Manual</option>
+              <option value="on-failure">On failure</option>
+            </Select>
+          </label>
+          {vm.phase === "backoff" && (
+            <span>
+              Attempt {vm.restartAttempts} of 5 in{" "}
+              {Math.max(0, vm.retryAt - now)}s
+            </span>
+          )}
+          {["failed", "backoff"].includes(vm.phase) && (
+            <Button onClick={() => run("start", { id })}>Retry now</Button>
+          )}
+          {actor.id === vm.account &&
+            who.tail &&
+            vm.phase === "stopped" &&
+            vm.guestVersion >= 2 && (
+              <Button
+                onClick={() =>
+                  vm.tailnetDetached
+                    ? run("device", { id, enabled: true })
+                    : open("confirm", {
+                        op: "device",
+                        enabled: false,
+                        name: vm.name,
+                        id,
+                      })
+                }
+              >
+                {vm.tailnetDetached
+                  ? "Join tailnet on start"
+                  : "Remove tailnet device"}
+              </Button>
+            )}
+          {data.actor && actor.id === vm.account && (
+            <Button onClick={() => open("boot", { vm })}>Boot log</Button>
+          )}
+        </div>
+        {vm.lastExit && vm.phase === "running" && (
+          <small>Last exit · {vm.lastExit}</small>
+        )}
+        {vm.keyStatus === "unsupported" && (
+          <div className="note">
+            This guest lacks live key removal, cloning and the terminal. Migrate
+            to a fresh VM from a v2 catalog image to enable them.
+          </div>
+        )}
+        {vm.started && vm.phase === "running" && (
+          <small>
+            Stop this VM to resize it
+            {vm.guestVersion >= 2 ? " or make a clone" : ""}.
+          </small>
+        )}
         {vm.problem && <div className="error-box">{vm.problem}</div>}
         {vm.hostKey && (
           <div className="command">
@@ -720,7 +851,7 @@ export function Networking() {
   );
 }
 export function Accounts() {
-  const { data, vms, open, accountById } = useApp();
+  const { data, vms, open, accountById, run, actor } = useApp();
   const [selected, set] = useState("");
   const account = accountById(selected);
   return (
@@ -799,6 +930,15 @@ export function Accounts() {
         </div>
       </Panel>
       <Panel title="Account limits">
+        <div className="note">
+          Disk quotas limit allocations. Unused quotas do not reserve host
+          blocks. Guaranteed disks reserve their full size. Thin disks can run
+          out of space.
+          {data.freeBytes != null &&
+            " Host free space · " +
+              (data.freeBytes / 2 ** 30).toFixed(1) +
+              " GiB"}
+        </div>
         <Table cols={["Account", "vCPUs", "RAM (GiB)", "Disk (GiB)", ""]}>
           {data.accounts.map((a) => {
             const list = vms.filter((v) => v.account === a.id);
@@ -808,7 +948,10 @@ export function Accounts() {
                   <div className="flex">
                     <Avatar name={a.name} />
                     <div>
-                      <strong>{a.name}</strong>
+                      <strong>
+                        {a.name}
+                        {a.suspended ? " · Suspended" : ""}
+                      </strong>
                       <small>{a.email}</small>
                     </div>
                   </div>
@@ -818,6 +961,25 @@ export function Accounts() {
                     {total(list, k)} <em>/ {a[k]}</em>
                     <small>
                       {a.reserved[i] ? "Reserved" : "Shared"}
+                      {i === 2 && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          {total(
+                            list.filter(
+                              (v) =>
+                                v.diskPolicy === "guaranteed" && v.diskReady,
+                            ),
+                            k,
+                          )}{" "}
+                          guaranteed ·{" "}
+                          {(
+                            list.reduce((n, v) => n + (v.diskBytes || 0), 0) /
+                            2 ** 30
+                          ).toFixed(1)}{" "}
+                          on disk
+                        </>
+                      )}
                       {i === 0 &&
                         cpuModes(a).includes("dedicated") &&
                         " · Dedicated allowed"}
@@ -826,6 +988,22 @@ export function Accounts() {
                 ))}
                 <td>
                   <div className="actions">
+                    {a.id !== actor.id && (
+                      <IconButton
+                        icon={a.suspended ? UserRoundCheck : UserRoundX}
+                        label={(a.suspended ? "Resume " : "Suspend ") + a.name}
+                        onClick={() =>
+                          a.suspended
+                            ? run("suspend", { id: a.id, enabled: false })
+                            : open("confirm", {
+                                op: "suspend",
+                                name: a.name,
+                                id: a.id,
+                                enabled: true,
+                              })
+                        }
+                      />
+                    )}
                     <IconButton
                       label={"Edit " + a.name}
                       icon={Pencil}

@@ -91,7 +91,7 @@ func main() {
 	}
 	f.Close()
 	if read("/etc/vman-id") != c.ID {
-		for _, dir := range []string{"/var/lib/tailscale", "/root/.ssh"} {
+		for _, dir := range []string{"/var/lib/tailscale", "/root/.ssh", "/var/lib/cloud", "/var/log/cloud-init.log", "/var/log/cloud-init-output.log", "/etc/vman-init", "/etc/ssh/vman_keys"} {
 			if err := os.RemoveAll(dir); err != nil {
 				log.Fatal(err)
 			}
@@ -106,21 +106,44 @@ func main() {
 		if err := os.MkdirAll("/root/.ssh", 0700); err != nil {
 			log.Fatal(err)
 		}
-		write("/root/.ssh/authorized_keys", strings.Join(c.Keys, "\n")+"\n", 0600)
+		write("/etc/machine-id", seed.MachineID(c.ID)+"\n", 0644)
 		write("/etc/hostname", c.Name+"\n", 0644)
 		write("/etc/vman-id", c.ID, 0600)
 	}
 	if err := syscall.Sethostname([]byte(c.Name)); err != nil {
 		log.Fatal(err)
 	}
-	run("resize2fs", "/dev/vda")
+	if c.DetachTailnet {
+		if err := os.RemoveAll("/var/lib/tailscale"); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := installKeys(c.Keys); err != nil {
+		log.Fatal(err)
+	}
+	filesystem := "ready"
+	if exec.Command("resize2fs", "/dev/vda").Run() != nil {
+		filesystem = "failed"
+	}
 	run("ip", "link", "set", "eth0", "up")
 	run("ip", "addr", "replace", "192.0.2.2/30", "dev", "eth0")
 	run("ip", "route", "replace", "default", "via", "192.0.2.1")
 	os.Remove("/etc/resolv.conf")
 	write("/etc/resolv.conf", "nameserver 1.1.1.1\nnameserver 8.8.8.8\n", 0644)
-	run("systemctl", "--no-block", "start", "ssh.service", "tailscaled.service")
+	run("systemd-notify", "--ready")
+	go provision(c)
+	if exec.Command("systemctl", "--no-block", "start", "ssh.service").Run() != nil {
+		log.Print("SSH service unavailable")
+	}
+	if !c.DetachTailnet {
+		if exec.Command("systemctl", "--no-block", "start", "tailscaled.service").Run() != nil {
+			log.Print("Tailscale service unavailable")
+		}
+	}
 	go func() {
+		if c.AuthKey == "" {
+			return
+		}
 		for i := 0; i < 60; i++ {
 			if _, e := os.Stat("/run/tailscale/tailscaled.sock"); e == nil {
 				break
@@ -147,7 +170,24 @@ func main() {
 			go run("systemctl", "reboot")
 			return
 		}
-		json.NewEncoder(w).Encode(stats())
+		switch r.URL.Path {
+		case "/keys":
+			var keys []string
+			if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&keys) != nil || installKeys(keys) != nil {
+				http.Error(w, "key update failed", 400)
+				return
+			}
+			fmt.Fprint(w, seed.Revision(keys))
+		case "/terminal":
+			terminal(w, r)
+		default:
+			report := stats()
+			report.Version = 2
+			report.Filesystem = filesystem
+			report.Init = read("/etc/vman-init")
+			report.KeyRevision = read("/run/vman-revision")
+			json.NewEncoder(w).Encode(report)
+		}
 	})}
 	log.Fatal(srv.ListenAndServe())
 }

@@ -35,6 +35,14 @@ func (s *Manager) realAction(q Action) (any, error) {
 	}
 	l := s.live
 	p := s.profile(q.Actor)
+	if s.suspended(q.Actor) {
+		return nil, errors.New("account suspended")
+	}
+	if q.Op == "clone" {
+		if err := s.prepareClone(&q); err != nil {
+			return nil, err
+		}
+	}
 	switch q.Op {
 	case "cache", "update", "remove-image", "import", "snapshot":
 		return s.imageAction(q)
@@ -46,6 +54,30 @@ func (s *Manager) realAction(q Action) (any, error) {
 				}
 			}
 		}
+	case "device":
+		v := s.find(q.ID)
+		if v == nil || v.Account != q.Actor || q.Enabled == nil || !s.stopped(v) || v.GuestVersion < 2 || p.Client == "" {
+			return nil, errors.New("stop a v2 guest in your account to manage its tailnet device")
+		}
+		vmPlan := l.Plans[v.ID]
+		if *q.Enabled {
+			if _, pending := l.Pending["device-"+v.ID]; pending {
+				return nil, errors.New("waiting for Tailscale to confirm removal")
+			}
+			v.Detached = false
+			s.record("Tailnet enrollment enabled", v.Name, v.Account, v.ID)
+		} else {
+			if vmPlan.Node != "" {
+				l.Pending["device-"+v.ID] = removal{Node: vmPlan.Node, NodeVerified: vmPlan.NodeVerified, IP: v.IP, Client: p.Client, Secret: p.Secret, Hostname: nodeName(v.Name, v.ID), Tag: p.Tag}
+			}
+			vmPlan.Node = ""
+			vmPlan.NodeVerified = false
+			vmPlan.NameSynced = false
+			v.IP = ""
+			v.Detached = true
+			s.record("Tailnet removal requested", v.Name, v.Account, v.ID)
+		}
+		return *v, nil
 	case "key":
 		k, e := publicKey(q.SSHPublicKey)
 		if e != nil {
@@ -60,6 +92,8 @@ func (s *Manager) realAction(q Action) (any, error) {
 		p.Keys[q.Name] = k
 		return nil, nil
 	case "remove-key":
+		key := p.Keys[q.Name]
+		s.withdrawKey(q.Actor, q.Name, key)
 		delete(p.Keys, q.Name)
 	case "tail":
 		for _, v := range s.VMs {
@@ -87,12 +121,26 @@ func (s *Manager) realAction(q Action) (any, error) {
 		if q.Disk < 4 || q.Disk > 8192 || int64(q.Disk)<<30 > s.diskBudget(q.Actor) {
 			return nil, errors.New("insufficient account disk capacity")
 		}
-		if l.Assets[q.Image].Bytes > int64(q.Disk)<<30 {
+		if err := q.checkOptions(); err != nil {
+			return nil, err
+		}
+		if q.UserData != "" && q.source == "" && l.Assets[q.Image].GuestVersion < 2 {
+			return nil, errors.New("update the catalog image to enable cloud-init")
+		}
+		if err := s.checkSpace(s.diskCost(q.Disk, q.Image, q.DiskPolicy, q.source)); err != nil {
+			return nil, err
+		}
+		if q.source == "" && l.Assets[q.Image].Bytes > int64(q.Disk)<<30 {
 			return nil, errors.New("disk must fit the image")
 		}
 		keys := []string{}
-		for _, k := range p.Keys {
+		grants := []keyGrant{}
+		for name, k := range p.Keys {
+			if q.KeyNames != nil && !slices.Contains(q.KeyNames, name) {
+				continue
+			}
 			keys = append(keys, k)
+			grants = append(grants, keyGrant{Key: k, Name: name})
 		}
 		if q.SSHPublicKey != "" {
 			k, e := publicKey(q.SSHPublicKey)
@@ -100,6 +148,7 @@ func (s *Manager) realAction(q Action) (any, error) {
 				return nil, e
 			}
 			keys = append(keys, k)
+			grants = append(grants, keyGrant{Key: k, Issuer: q.issuer})
 		}
 		if len(keys) == 0 {
 			return nil, errors.New("add an SSH public key in Settings or supply sshPublicKey")
@@ -120,15 +169,15 @@ func (s *Manager) realAction(q Action) (any, error) {
 			return nil, errors.New("private network exhausted")
 		}
 		s.find(v.ID).PrivateIP = v.PrivateIP
-		l.Plans[v.ID] = &plan{UID: 200000 + s.next, Keys: keys}
+		l.Plans[v.ID] = &plan{UID: 200000 + s.next, Keys: keys, KeyGrants: grants, UserData: q.UserData, Source: q.source}
 		return v, nil
 	}
 	return s.applyAction(q)
 }
 func (s *Manager) changePower(i int, op string) (any, error) {
 	v := &s.VMs[i]
-	if s.live.busy[v.ID] && v.Phase == "stopped" {
-		return nil, errors.New("snapshot in progress")
+	if s.isSource(v.ID) || v.Phase == "resizing" || s.live.busy[v.ID] && v.Phase == "stopped" {
+		return nil, errors.New("disk operation in progress")
 	}
 	if v.Phase == "deleting" {
 		return nil, errors.New("deletion in progress")
@@ -140,6 +189,7 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 		if v.Started == 0 {
 			return *v, nil
 		}
+		v.RetryAt = 0
 		v.Phase = "stopping"
 	case "start", "reboot":
 		if s.live.unavailable != "" {
@@ -148,10 +198,21 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 		if v.Phase == "stopping" || v.Phase == "rebooting" {
 			return nil, errors.New("wait for the current operation")
 		}
-		if v.Started != 0 && op == "start" {
+		if v.Started != 0 && op == "start" && v.Phase != "backoff" {
 			return *v, nil
 		}
 		if v.Started == 0 {
+			if p := s.live.Plans[v.ID]; p != nil && !p.Provisioned {
+				if p.Source != "" {
+					src := s.find(p.Source)
+					if src == nil || !s.stopped(src) {
+						return nil, errors.New("clone needs its stopped source")
+					}
+				}
+				if e := s.checkSpace(s.diskCost(v.Disk, v.Image, v.DiskPolicy, p.Source)); e != nil {
+					return nil, e
+				}
+			}
 			list := slices.Clone(s.VMs)
 			list[i].Started = time.Now().Unix()
 			for _, a := range s.Accounts {
@@ -169,6 +230,8 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 			}
 			*v = list[i]
 		}
+		v.Attempts = 0
+		v.RetryAt = 0
 		v.Started = time.Now().Unix()
 		v.Phase = "starting"
 		v.Problem = ""
@@ -193,7 +256,7 @@ func (s *Manager) run(ctx context.Context) {
 	for i := range s.VMs {
 		v := &s.VMs[i]
 		switch v.Phase {
-		case "deleting", "stopped", "failed":
+		case "deleting", "stopped", "failed", "resizing", "backoff":
 		case "stopping":
 			if l.running[v.ID] == nil {
 				v.Phase = "stopped"
@@ -203,12 +266,19 @@ func (s *Manager) run(ctx context.Context) {
 			if l.running[v.ID] != nil {
 				continue
 			}
+			if l.exits[v.ID] && v.Phase != "rebooting" {
+				s.guestExit(v, time.Now().Unix())
+				continue
+			}
 			v.Phase = "starting"
 			v.Started = time.Now().Unix()
 		}
 	}
 	s.checkpoint()
 	s.Unlock()
+	for id := range l.exits {
+		l.ackExit(id)
+	}
 	iteration := 0
 	for {
 		s.Lock()
@@ -216,7 +286,7 @@ func (s *Manager) run(ctx context.Context) {
 		now := time.Now().Unix()
 		for i := range s.VMs {
 			v := &s.VMs[i]
-			if v.Expires != 0 && v.Expires <= now && v.Phase != "deleting" {
+			if v.Expires != 0 && v.Expires <= now && v.Phase != "deleting" && v.Phase != "resizing" {
 				v.Phase = "deleting"
 				changed = true
 			}
@@ -226,10 +296,25 @@ func (s *Manager) run(ctx context.Context) {
 		}
 		for _, v := range s.VMs {
 			id := v.ID
+			if iteration%5 == 0 {
+				if p := l.Plans[id]; p != nil {
+					n := len(p.KeyGrants)
+					s.reconcileKeys(v, p)
+					if n != len(p.KeyGrants) {
+						s.checkpoint()
+					}
+				}
+			}
+			if v.Phase == "backoff" && v.RetryAt > now {
+				continue
+			}
+			if v.Phase == "deleting" && s.isSource(id) {
+				continue
+			}
 			if l.busy[id] || v.Phase == "stopped" || v.Phase == "failed" {
 				continue
 			}
-			if m := l.running[id]; m != nil && v.Phase == "running" && iteration%10 != 0 {
+			if m := l.running[id]; m != nil && v.Phase == "running" && iteration%10 != 0 && v.KeyStatus != "pending" {
 				select {
 				case <-m.Done():
 				default:
@@ -261,6 +346,7 @@ func (s *Manager) run(ctx context.Context) {
 		}
 		if iteration%3600 == 0 {
 			l.db.Exec("DELETE FROM samples WHERE t<?", now-30*86400)
+			s.purgeArchive(now)
 			s.Events = filter(s.Events, func(e Event) bool { return e.Time >= now-30*86400 })
 		}
 		s.Unlock()
@@ -290,6 +376,13 @@ func (s *Manager) step(id string) {
 		return
 	}
 	p := l.Plans[id]
+	if v.Phase == "resizing" {
+		s.resizeDisk(v, p)
+		return
+	}
+	if !s.retryDue(v) {
+		return
+	}
 	fail := func(err error) {
 		v := s.find(id)
 		if v == nil || v.Phase == "deleting" {
@@ -312,6 +405,7 @@ func (s *Manager) step(id string) {
 				return
 			}
 			delete(l.running, id)
+			l.ackExit(id)
 			delete(l.last, id)
 			v = s.find(id)
 			p = l.Plans[id]
@@ -327,14 +421,14 @@ func (s *Manager) step(id string) {
 				a := s.profile(v.Account)
 				l.Pending[id] = removal{Node: p.Node, NodeVerified: p.NodeVerified, IP: v.IP, Client: a.Client, Secret: a.Secret, Hostname: nodeName(v.Name, id), Tag: a.Tag}
 			}
-			delete(l.Plans, id)
 			reason := "Deleted"
 			if v.Expires != 0 && v.Expires <= time.Now().Unix() {
 				reason = "Expired"
 			}
 			s.removeVM(*v, reason)
+			delete(l.Plans, id)
 			s.pruneDNS()
-			l.db.Exec("DELETE FROM samples WHERE vm=?", id)
+
 		case "rebooting":
 			v.Phase = "starting"
 			v.Started = time.Now().Unix()
@@ -352,17 +446,34 @@ func (s *Manager) step(id string) {
 			return
 		}
 		if !p.Provisioned {
-			if e := s.cache(v.Image, false); e != nil {
-				fail(e)
+			if p.Source != "" && (s.find(p.Source) == nil || s.find(p.Source).Phase != "stopped") {
+				fail(errors.New("clone source unavailable"))
 				return
+			}
+			source := p.Source
+			if source == "" {
+				if e := s.cache(v.Image, false); e != nil {
+					fail(e)
+					return
+				}
 			}
 			v = s.find(id)
 			if v.Phase != "starting" {
 				return
 			}
 			src, dest, size := s.imagePath(v.Image), s.disk(id), int64(v.Disk)<<30
+			if source != "" {
+				src = s.disk(source)
+			}
+			policy := v.DiskPolicy
+			if policy == "" {
+				policy = "thin"
+			}
+			// Sharing blocks with a guaranteed source would break its write guarantee.
+			allowSharing := source == "" || s.find(source).DiskPolicy != "guaranteed"
+			headroom := int64(s.Reserve.Disk) << 30
 			s.Unlock()
-			e := cloneDisk(src, dest, size)
+			method, e := makeDisk(src, dest, size, policy, allowSharing, headroom)
 			s.Lock()
 			v = s.find(id)
 			p = l.Plans[id]
@@ -370,6 +481,8 @@ func (s *Manager) step(id string) {
 				fail(e)
 				return
 			}
+			p.Source = ""
+			v.CopyMethod = method
 			p.Provisioned = true
 			s.checkpoint()
 			if v.Phase != "starting" {
@@ -379,10 +492,11 @@ func (s *Manager) step(id string) {
 			fail(errors.New("VM disk missing"))
 			return
 		}
-		boot := microvm.Boot{Resolve: s.resolver(v.Account), Base: l.dir, Disk: s.disk(id), CPU: v.CPU, RAM: v.RAM, UID: p.UID, Seed: seed.Config{ID: id, Name: nodeName(v.Name, id), Secret: randomSecret(), Keys: slices.Clone(p.Keys)}}
+		s.reconcileKeys(*v, p)
+		boot := microvm.Boot{Resolve: s.resolver(v.Account), Base: l.dir, Disk: s.disk(id), CPU: v.CPU, RAM: v.RAM, UID: p.UID, Seed: seed.Config{ID: id, Name: nodeName(v.Name, id), Secret: randomSecret(), Keys: slices.Clone(p.Keys), UserData: p.UserData, DetachTailnet: v.Detached}}
 		active := spec(*v, p)
 		a := *s.profile(v.Account)
-		enroll := a.Client != "" && p.Node == ""
+		enroll := a.Client != "" && p.Node == "" && !v.Detached
 		s.Unlock()
 		var e error
 		if enroll {
@@ -416,7 +530,9 @@ func (s *Manager) step(id string) {
 	select {
 	case <-m.Done():
 		delete(l.running, id)
-		fail(fmt.Errorf("Firecracker exited, see %s.log", id))
+		s.guestExit(v, time.Now().Unix())
+		s.checkpoint()
+		l.ackExit(id)
 		return
 	default:
 	}
@@ -428,8 +544,15 @@ func (s *Manager) step(id string) {
 			}
 		}
 	}
+	s.reconcileKeys(*v, p)
+	keys := slices.Clone(p.Keys)
 	s.Unlock()
 	report, e := m.Report()
+	if e == nil && report.Version >= 2 && report.KeyRevision != keyRevision(keys) {
+		if pushKeys(m, keys) == nil {
+			report.KeyRevision = keyRevision(keys)
+		}
+	}
 	health := map[string]bool{}
 	for _, t := range targets {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -450,6 +573,7 @@ func (s *Manager) step(id string) {
 		return
 	}
 	if e != nil {
+		p.HealthySince = 0
 		if time.Now().Unix()-v.Started > 120 && v.Problem == "" {
 			v.Problem = "Guest service unreachable. Check the VM console log."
 			s.checkpoint()
@@ -460,10 +584,32 @@ func (s *Manager) step(id string) {
 	before, oldNode := *v, p.Node
 	v.Phase = "running"
 	v.Problem = ""
+	if p.HealthySince == 0 {
+		p.HealthySince = time.Now().Unix()
+	}
+	if time.Now().Unix()-p.HealthySince >= 600 {
+		v.Attempts = 0
+	}
+	if report.Version >= 2 && report.Init != "" {
+		p.UserData = ""
+	}
+	v.GuestVersion = report.Version
+	v.Filesystem = report.Filesystem
+	v.Init = report.Init
+	if v.Init == "failed" {
+		v.Problem = "Initialization failed. Check the guest cloud-init logs."
+	}
+	if report.Version < 2 {
+		v.KeyStatus = "unsupported"
+	} else if report.KeyRevision == keyRevision(p.Keys) {
+		v.KeyStatus = "applied"
+	} else {
+		v.KeyStatus = "pending"
+	}
 	if k, err := publicKey(report.HostKey); err == nil {
 		v.HostKey = k
 	}
-	if s.profile(v.Account).Client != "" {
+	if !v.Detached && s.profile(v.Account).Client != "" {
 		ip, err := netip.ParseAddr(report.IP)
 		validNode := len(report.Node) > 3 && hostname.MatchString(strings.ToLower(report.Node)) &&
 			(!p.NodeVerified || p.Node == report.Node)
@@ -539,5 +685,13 @@ func (s *Manager) resolver(account string) microvm.Resolve {
 			}
 		}
 		return netip.Addr{}, nil
+	}
+}
+
+func (l *production) ackExit(id string) {
+	if l.remote != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		l.remote.call(ctx, runtimeRequest{Op: "ack", ID: id})
 	}
 }

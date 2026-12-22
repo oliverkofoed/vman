@@ -40,6 +40,9 @@ type runtimeRequest struct {
 	Seed            seed.Config
 }
 type runtimeReply struct {
+	Exits  []string
+	Secret string
+
 	CPUs           *cpuTopology
 	Error, Session string
 	Missing        bool
@@ -52,6 +55,8 @@ type guestProcess struct {
 	microvm.Instance
 }
 type vmRuntime struct {
+	exits map[string]bool
+
 	cpus  cpuTopology
 	cpuMu sync.Mutex
 	dir   string
@@ -105,6 +110,9 @@ func (r *vmRuntime) boot(q runtimeRequest) error {
 	r.mu.Unlock()
 	m, err := r.launchPlaced(s, microvm.Boot{Base: r.dir, Disk: r.dir + "/disks/" + s.ID + ".ext4", CPU: s.CPU, RAM: s.RAM, UID: s.UID, Seed: q.Seed, Resolve: r.resolve(s.Account)})
 	r.mu.Lock()
+	if err == nil {
+		delete(r.exits, s.ID)
+	}
 	g.Instance = m
 	if err != nil {
 		delete(r.guests, s.ID)
@@ -137,6 +145,10 @@ func (r *vmRuntime) forget(g *guestProcess) {
 		r.mu.Unlock()
 		return
 	}
+	if r.exits == nil {
+		r.exits = map[string]bool{}
+	}
+	r.exits[g.ID] = true
 	delete(r.guests, g.ID)
 	r.mu.Unlock()
 	r.rebalance()
@@ -154,6 +166,9 @@ func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error
 		res.CPUs = &r.cpus
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		for id := range r.exits {
+			res.Exits = append(res.Exits, id)
+		}
 		for _, g := range r.guests {
 			res.Running = append(res.Running, g.machineSpec)
 		}
@@ -165,6 +180,11 @@ func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error
 		return nil, errors.New("stale controller session")
 	}
 	switch q.Op {
+	case "ack":
+		r.mu.Lock()
+		delete(r.exits, q.ID)
+		r.mu.Unlock()
+		return nil, nil
 	case "ping":
 		return nil, nil
 	case "boot":
@@ -191,6 +211,10 @@ func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error
 		var e error
 		res.Report, e = g.Report()
 		return nil, e
+	case "service":
+		c, secret, e := service(g.Instance)
+		res.Secret = secret
+		return c, e
 	case "dial":
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -363,7 +387,7 @@ func (r *runtimeClient) call(ctx context.Context, q runtimeRequest) (runtimeRepl
 	if res.Error != "" {
 		return res, nil, errors.New(res.Error)
 	}
-	if q.Op == "dial" && !res.Missing {
+	if (q.Op == "service" || q.Op == "dial") && !res.Missing {
 		c.SetDeadline(time.Time{})
 		stream := &streamConn{c, reader}
 		c = nil
@@ -453,6 +477,10 @@ func (s *Manager) attachRuntime(external bool) error {
 	if len(l.cpus.Allowed) > 0 {
 		l.capacity.CPU = min(l.capacity.CPU, len(l.cpus.Allowed))
 	}
+	l.exits = map[string]bool{}
+	for _, id := range res.Exits {
+		l.exits[id] = true
+	}
 	r.session = res.Session
 	for _, active := range res.Running {
 		v := s.find(active.ID)
@@ -464,4 +492,9 @@ func (s *Manager) attachRuntime(external bool) error {
 	}
 	l.remote = r
 	return nil
+}
+
+func (g *runtimeGuest) Service(ctx context.Context) (net.Conn, string, error) {
+	res, c, e := g.request(ctx, "service", 0)
+	return c, res.Secret, e
 }

@@ -436,3 +436,33 @@ test("owner can toggle startup in preview without touching system services", asy
   fireEvent.click(check());
   await waitFor(() => expect(check().checked).toBe(false));
 });
+test("create with provisioning, resize and clone through the dashboard", async () => {
+  await show("machines");
+  fireEvent.click(button("Create VM"));
+  const modal = () => within(screen.getByRole("dialog"));
+  fireEvent.change(modal().getByPlaceholderText("e.g. web-03"), {
+    target: { value: "cloud-test" },
+  });
+  fireEvent.change(modal().getByLabelText("Automatic recovery"), {
+    target: { value: "on-failure" },
+  });
+  fireEvent.change(modal().getByLabelText("Disk allocation"), {
+    target: { value: "thin" },
+  });
+  fireEvent.change(modal().getByPlaceholderText(/#cloud-config/), {
+    target: { value: "#!/bin/sh\necho booted" },
+  });
+  fireEvent.click(modal().getByRole("button", { name: "Create VM" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Resize" }));
+  const disk = modal().getAllByRole("spinbutton")[2];
+  expect(disk.min).toBe("30");
+  fireEvent.change(disk, { target: { value: "35" } });
+  fireEvent.click(modal().getByRole("button", { name: "Resize VM" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(button("Clone"));
+  expect(modal().getByPlaceholderText(/#cloud-config/).value).toBe("");
+  expect(modal().getAllByRole("spinbutton")[2].value).toBe("35");
+  fireEvent.click(modal().getByRole("button", { name: "Clone VM" }));
+  await screen.findByRole("heading", { level: 1, name: /cloud-test-copy/ });
+});

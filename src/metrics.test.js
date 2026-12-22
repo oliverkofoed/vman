@@ -56,3 +56,19 @@ test("live charts use the same measured buckets and never synthesize missing dat
     series(9000, "1h", "vm-abc", [], [vm], vm, []).at(-1).v.slice(5),
   ).toEqual([1, 2]);
 });
+test("archived charts keep absolute samples and stop carrying disk at deletion", () => {
+  const vm = {
+    id: "vm-archived",
+    vcpus: 4,
+    ramGiB: 8,
+    diskGiB: 40,
+    created: 1000,
+    deleted: 8985,
+    history: { 15: [[8955, 50, 50, 50, 1, 2, 0, 0, 1, 2, 5]] },
+  };
+  const { rows } = stackHistory([vm], 9000, "1h", []);
+  expect(rows.map((r) => r.total.at(-4))).toEqual([1, 2, 5, 3]);
+  expect(rows.map((r) => r.total.at(-3))).toEqual([0, 0, 5, 0]);
+  expect(rows.map((r) => r.total.at(-2))).toEqual([0, 0, 0, 0]);
+  expect(rows.map((r) => r.total.at(-1))).toEqual([0, 0, 0, 0]);
+});

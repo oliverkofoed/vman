@@ -33,6 +33,10 @@ func (m *machine) Dial(ctx context.Context, port int) (net.Conn, error) {
 	}
 	return m.net.dial(ctx, port)
 }
+func (m *machine) Service(ctx context.Context) (net.Conn, string, error) {
+	c, e := m.net.dial(ctx, 9988)
+	return c, m.secret, e
+}
 func (m *machine) guest(method, path string) (seed.Report, error) {
 	var r seed.Report
 	c := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return m.net.dial(ctx, 9988) }}}
@@ -115,6 +119,25 @@ func Launch(b Boot) (Instance, error) {
 	if e = os.Link(b.Base+"/bin/vmlinux", root+"/kernel"); e != nil {
 		return nil, e
 	}
+	if b.Seed.UserData != "" {
+		f, err := os.OpenFile(root+"/cidata", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0400)
+		if err != nil {
+			return nil, err
+		}
+		err = b.Seed.WriteNoCloud(f)
+		closeErr := f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if err = os.Chown(root+"/cidata", b.UID, b.UID); err != nil {
+			return nil, err
+		}
+		b.Seed.NoCloud = true
+		b.Seed.UserData = ""
+	}
 	data, e := json.Marshal(b.Seed)
 	if e != nil {
 		return nil, e
@@ -128,11 +151,14 @@ func Launch(b Boot) (Instance, error) {
 	}
 	type M = map[string]any
 	cfg := M{
-		"boot-source":        M{"kernel_image_path": "/kernel", "boot_args": "console=ttyS0 reboot=k panic=1 pci=off rw net.ifnames=0 random.trust_cpu=on"},
+		"boot-source":        M{"kernel_image_path": "/kernel", "boot_args": "console=ttyS0 reboot=k panic=1 pci=off rw net.ifnames=0 random.trust_cpu=on systemd.machine_id=" + seed.MachineID(b.Seed.ID)},
 		"machine-config":     M{"vcpu_count": b.CPU, "mem_size_mib": 1024 * b.RAM},
 		"drives":             []M{{"drive_id": "root", "path_on_host": "/disk", "is_root_device": true, "is_read_only": false}, {"drive_id": "seed", "path_on_host": "/seed", "is_root_device": false, "is_read_only": true}},
 		"network-interfaces": []M{{"iface_id": "eth0", "host_dev_name": "tap0", "guest_mac": "02:00:00:00:00:02"}},
 		"entropy":            M{},
+	}
+	if b.Seed.NoCloud {
+		cfg["drives"] = append(cfg["drives"].([]M), M{"drive_id": "cidata", "path_on_host": "/cidata", "is_root_device": false, "is_read_only": true})
 	}
 	data, e = json.Marshal(cfg)
 	if e != nil {

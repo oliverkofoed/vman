@@ -106,10 +106,8 @@ func recoverJails(dir string) error {
 
 // Reflinks keep snapshots cheap on Btrfs and XFS. The fallback preserves
 // holes in disks on other filesystems without interpreting guest metadata.
+func reflink(out, in *os.File) bool { return unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) == nil }
 func copyDisk(out, in *os.File) error {
-	if unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) == nil {
-		return nil
-	}
 	st, err := in.Stat()
 	if err != nil {
 		return err

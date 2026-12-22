@@ -28,7 +28,7 @@ for suite, key, name, os_name in [('trixie','debian-stable','Debian 13','Debian'
     filename=suite+'-'+digest[:16]+'.ext4.gz'
     with open(image,'rb') as src, gzip.open(os.path.join(dest,filename),'wb',compresslevel=1) as dst:
         shutil.copyfileobj(src,dst)
-    manifest.append(dict(id=key,name=name,os=os_name,version=suite+'-'+digest[:10],sha256=digest,bytes=os.stat(image).st_size,url=filename))
+    manifest.append(dict(guestVersion=2,id=key,name=name,os=os_name,version=suite+'-'+digest[:10],sha256=digest,bytes=os.stat(image).st_size,url=filename))
 with open(os.path.join(dest,'images.json.tmp'),'w') as f:
     json.dump(manifest,f,indent=2)
 os.replace(os.path.join(dest,'images.json.tmp'),os.path.join(dest,'images.json'))

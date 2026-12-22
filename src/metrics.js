@@ -37,17 +37,24 @@ export function series(now, r, scope, usage, vms, vm, events, n = 240) {
         prev ? values.map((v, i) => Math.max(v, prev[i])) : values,
       );
     }
-    let disk = 0;
+    let disk = 0,
+      used = 0;
     return Array.from({ length: n + 1 }, (_, i) => {
       const t = anchor - span + i * step;
       const measured = buckets.get(i);
-      if (measured) disk = measured[2];
+      if (measured) {
+        disk = measured[2];
+        used = measured[9] ?? (disk * vm.diskGiB) / 100;
+      }
       const v =
         measured ??
         (i === n && vm.started && points.at(-1)?.[0] >= anchor - interval
           ? points.at(-1).slice(1)
-          : [0, 0, disk, 0, 0, 0, 0]);
-      return { t, v: i === n && !vm.started ? [0, 0, disk, 0, 0, 0, 0] : v };
+          : [0, 0, disk, 0, 0, 0, 0, 0, 0, used]);
+      return {
+        t,
+        v: i === n && !vm.started ? [0, 0, disk, 0, 0, 0, 0, 0, 0, used] : v,
+      };
     });
   }
   const seed = [...scope].reduce(
@@ -136,12 +143,19 @@ export function vmHistory(vm, now, range, events, intervals) {
     intervals,
   ).map(({ t, v }) => ({
     t,
-    values: [
-      (v[0] * vm.vcpus) / 100,
-      (v[1] * vm.ramGiB) / 100,
-      (v[2] * vm.diskGiB) / 100,
-      v[3] + v[4],
-    ],
+    values:
+      vm.deleted &&
+      (t >= vm.deleted ||
+        (vm.deleted <= now &&
+          t ===
+            Math.floor(now / (ranges[range] / 240)) * (ranges[range] / 240)))
+        ? [0, 0, 0, 0]
+        : [
+            v[7] ?? (v[0] * vm.vcpus) / 100,
+            v[8] ?? (v[1] * vm.ramGiB) / 100,
+            v[9] ?? (v[2] * vm.diskGiB) / 100,
+            v[3] + v[4],
+          ],
   }));
 }
 

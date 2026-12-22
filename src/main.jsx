@@ -1,3 +1,4 @@
+import { dashboardHeaders } from "./dashboard";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -279,10 +280,6 @@ const messages = {
   host: "Server configuration saved",
   reset: "Demo reset",
 };
-function dashboardHeaders() {
-  const session = sessionStorage.getItem("vman.session");
-  return { "X-VMAN": "1", ...(session ? { "X-VMAN-Session": session } : {}) };
-}
 async function signOut() {
   try {
     await fetch("/v1/logout", { method: "POST", headers: dashboardHeaders() });

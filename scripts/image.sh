@@ -16,7 +16,7 @@ esac
 test -x guest
 root=$PWD/$suite
 if [ ! -d "$root" ]; then
- unshare -m --propagation private "${DEBOOTSTRAP:-debootstrap}" --variant=minbase --include=openssh-server,systemd-sysv,iproute2,ca-certificates,e2fsprogs,curl --keyring="$keys" "$suite" "$root" "$repo"
+ unshare -m --propagation private "${DEBOOTSTRAP:-debootstrap}" --variant=minbase --include=openssh-server,systemd-sysv,iproute2,ca-certificates,e2fsprogs,curl,cloud-init,python3,python3-cffi-backend,locales,lsb-release --keyring="$keys" "$suite" "$root" "$repo"
 fi
 test -x "$root/usr/sbin/sshd"
 ts="$PWD/artifacts/tailscale_1.106.6_amd64"
@@ -26,18 +26,40 @@ install "$ts/tailscale" "$root/usr/bin/"
 install -m644 "$ts/systemd/tailscaled.service" "$root/etc/systemd/system/"
 printf 'PORT=41641\nFLAGS=--tun=userspace-networking\n' >"$root/etc/default/tailscaled"
 cd "$root"
-rm -f etc/ssh/ssh_host_* etc/systemd/system/{multi-user.target.wants/ssh.service,sockets.target.wants/ssh.socket} var/lib/systemd/random-seed etc/resolv.conf
+rm -f etc/ssh/ssh_host_* etc/systemd/system/{multi-user.target.wants/ssh.service,sockets.target.wants/ssh.socket,ssh.service.requires/ssh.socket} var/lib/systemd/random-seed etc/resolv.conf
 : > etc/machine-id
 echo localhost > etc/hostname
 echo '127.0.0.1 localhost' >etc/hosts
-echo 'PasswordAuthentication no' >etc/ssh/sshd_config.d/00-vman.conf
+cat >etc/ssh/sshd_config.d/00-vman.conf <<'SSH'
+PasswordAuthentication no
+AuthorizedKeysFile /etc/ssh/vman_keys .ssh/authorized_keys
+PermitUserEnvironment VMAN_KEY
+SSH
+ln -sf /dev/null etc/systemd/system/ssh.socket
+ln -sf /dev/null etc/systemd/system/serial-getty@ttyS0.service
+mkdir -p etc/systemd/system-generators
+ln -sf /dev/null etc/systemd/system-generators/cloud-init-generator
+for unit in cloud-init-local cloud-init cloud-init-main cloud-init-network cloud-config cloud-final cloud-init-hotplugd; do
+ ln -sf /dev/null "etc/systemd/system/$unit.service"
+done
+cat >etc/cloud/cloud.cfg.d/99-vman.cfg <<'CLOUD'
+datasource_list: [ NoCloud ]
+network: {config: disabled}
+preserve_hostname: true
+ssh_deletekeys: false
+ssh_genkeytypes: []
+output: {all: ">> /var/log/cloud-init-output.log"}
+CLOUD
 cat >etc/systemd/system/vman.service <<'UNIT'
 [Unit]
 Description=VMAN guest setup
 After=local-fs.target
-Before=ssh.service ssh.socket tailscaled.service
+Before=ssh.service tailscaled.service
 
 [Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=120
 ExecStart=/usr/local/sbin/vman-guest
 StandardOutput=journal+console
 StandardError=journal+console

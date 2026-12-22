@@ -31,6 +31,7 @@ type Resources struct {
 	Disk int `json:"diskGiB"`
 }
 type Account struct {
+	Suspended  bool     `json:"suspended,omitempty"`
 	MaxCPUMode string   `json:"maxCpuMode,omitempty"`
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
@@ -42,6 +43,20 @@ type Account struct {
 	Resources
 }
 type Runtime struct {
+	Detached     bool   `json:"tailnetDetached,omitempty"`
+	DiskBytes    int64  `json:"diskBytes,omitempty"`
+	DiskReady    bool   `json:"diskReady,omitempty"`
+	DiskPolicy   string `json:"diskPolicy,omitempty"`
+	CopyMethod   string `json:"copyMethod,omitempty"`
+	Restart      string `json:"restartPolicy,omitempty"`
+	Attempts     int    `json:"restartAttempts,omitempty"`
+	RetryAt      int64  `json:"retryAt,omitempty"`
+	LastExit     string `json:"lastExit,omitempty"`
+	Init         string `json:"initialization,omitempty"`
+	GuestVersion int    `json:"guestVersion,omitempty"`
+	KeyStatus    string `json:"keyStatus,omitempty"`
+	Filesystem   string `json:"filesystem,omitempty"`
+
 	CPUMode    string `json:"cpuMode"`
 	PinnedCPUs string `json:"pinnedCpus,omitempty"`
 	CPUSlots   int    `json:"cpuSlots,omitempty"`
@@ -99,6 +114,7 @@ type Token struct {
 	Created int64  `json:"created"`
 }
 type State struct {
+	Archive  []Archived     `json:"archive,omitempty"`
 	Startup  *startupStatus `json:"startup,omitempty"`
 	Agents   []Grant        `json:"agents"`
 	Host     string         `json:"host"`
@@ -113,8 +129,10 @@ type State struct {
 }
 type Preview = Manager
 type Manager struct {
-	live      *production
-	inventory *os.File
+	disconnect func(string)
+	terminals  terminalState
+	live       *production
+	inventory  *os.File
 	sync.Mutex
 	State
 	next        int
@@ -133,8 +151,8 @@ func (s *Manager) reset() {
 	s.State = State{
 		Host: "atlas-01", Factor: 2, Reserve: Resources{4, 8, 128},
 		Accounts: []Account{
-			{dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
-			{reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
+			{false, dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
+			{false, reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
 		},
 		Images: []Image{
 			{"debian-stable", "Debian 13", "Debian", "13.2", "438 MB", true, "", "Catalog", []string{"13.1"}},
@@ -188,6 +206,7 @@ func (s *Manager) record(kind, subject, account, id string) {
 	s.Events = append([]Event{{time.Now().Unix(), account, kind, subject, id}}, s.Events...)
 }
 func (s *Manager) removeVM(v VM, reason string) {
+	s.archiveVM(v, reason)
 	for _, a := range s.credentials {
 		delete(a.machines, v.ID)
 	}
@@ -275,6 +294,13 @@ func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, fact
 }
 
 type Action struct {
+	KeyNames   []string `json:"keyNames"`
+	issuer     string
+	source     string
+	DiskPolicy string `json:"diskPolicy"`
+	Restart    string `json:"restartPolicy"`
+	UserData   string `json:"userData"`
+
 	CPUMode      string `json:"cpuMode"`
 	Enabled      *bool  `json:"enabled"`
 	staged       string
@@ -347,6 +373,9 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		return nil, missing
 	}
 	a := &s.Accounts[who]
+	if a.Suspended {
+		return nil, errors.New("account suspended")
+	}
 	admin := s.live == nil && q.Actor == owner || s.live != nil && q.Actor == liveOwner
 	can := func(id string) bool { return admin || id == a.ID }
 	switch q.Op {
@@ -363,9 +392,23 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		}
 		s.record("Updated boot settings", s.Host, q.Actor, "")
 		return nil, nil
+	case "resize":
+		return s.resize(q, admin)
+	case "restart-policy":
+		return s.policy(q, admin)
+	case "suspend":
+		return s.suspend(q, admin)
+	case "clone":
+		if err := s.prepareClone(&q); err != nil {
+			return nil, err
+		}
+		return s.applyAction(q)
 	case "cpu-mode":
 		return s.changeCPU(q.ID, a.ID, q.CPUMode, admin)
 	case "create":
+		if err := q.checkOptions(); err != nil {
+			return nil, err
+		}
 		if q.CPUMode == "" {
 			q.CPUMode = a.defaultMode()
 		}
@@ -381,7 +424,7 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			}
 		}
 		img := slices.IndexFunc(s.Images, func(m Image) bool { return m.ID == q.Image && (m.Owner == "" || m.Owner == a.ID) })
-		if img < 0 {
+		if img < 0 && q.source == "" {
 			return nil, errors.New("Select an available image")
 		}
 		if q.CPU < 1 || q.CPU > 64 || q.RAM < 1 || q.RAM > 512 || q.Disk < 4 || q.Disk > 8192 {
@@ -407,6 +450,11 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		}
 		v := VM{Runtime{}, fingerprint, "vm-" + strconv.Itoa(s.next), q.Name, q.Image, a.ID, fmt.Sprintf("100.82.%d.%d", 14+s.next/250, 1+s.next%250), now, now, expiry, q.Resources}
 		v.CPUMode = q.CPUMode
+		v.Restart = q.Restart
+		v.DiskPolicy = q.DiskPolicy
+		if q.UserData != "" {
+			v.Init = "pending"
+		}
 		if err := s.place(&v); err != nil {
 			return nil, err
 		}
@@ -417,7 +465,7 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			v.ID = "vm-" + makeID()
 			v.IP = ""
 			v.Phase = "starting"
-		} else if !s.Images[img].Cached {
+		} else if img >= 0 && !s.Images[img].Cached {
 			s.Images[img].Cached = true
 			s.record("Image cached", s.Images[img].Name, a.ID, "")
 		}
@@ -705,8 +753,8 @@ func (s *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 
-	if q.Op == "create" && key != "" {
-		key = q.Actor + "/" + key
+	if q.idempotent() && key != "" {
+		key = q.Actor + "/" + q.Op + "/" + q.ID + "/" + key
 		if v, ok := s.requests[key]; ok {
 			out.Encode(v)
 			return
@@ -718,7 +766,7 @@ func (s *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out.Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	if q.Op == "create" && key != "" {
+	if q.idempotent() && key != "" {
 		s.requests[key] = result.(VM)
 	}
 	out.Encode(result)
@@ -752,3 +800,5 @@ func preview() {
 	log.Printf("VMAN preview http://%s", listener.Addr())
 	log.Fatal(http.Serve(listener, mux))
 }
+
+func (q Action) idempotent() bool { return q.Op == "create" || q.Op == "resize" || q.Op == "clone" }

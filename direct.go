@@ -100,6 +100,17 @@ func (a *directAuth) login(r *http.Request) string {
 	return session.login
 }
 func (a *directAuth) handler(s *Manager, site string) http.Handler {
+	s.Lock()
+	s.disconnect = func(login string) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for k, v := range a.sessions {
+			if strings.EqualFold(login, v.login) {
+				delete(a.sessions, k)
+			}
+		}
+	}
+	s.Unlock()
 	app := dashboardHandler(s, "https", site, a.login, false)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -144,7 +155,7 @@ func (a *directAuth) handler(s *Manager, site string) http.Handler {
 			s.Lock()
 			known := false
 			for _, account := range s.Accounts {
-				if strings.EqualFold(account.Email, login) {
+				if !account.Suspended && strings.EqualFold(account.Email, login) {
 					known = true
 					break
 				}
@@ -167,7 +178,7 @@ func (a *directAuth) handler(s *Manager, site string) http.Handler {
 			json.NewEncoder(w).Encode(map[string]string{"session": token})
 			return
 		}
-		if !strings.HasPrefix(r.URL.Path, "/v1/vms") && r.Header.Get("X-VMAN-Session") == "" {
+		if r.URL.Path != "/v1/terminal" && !strings.HasPrefix(r.URL.Path, "/v1/vms") && r.Header.Get("X-VMAN-Session") == "" {
 			reject(w, 401, "Sign in to VMAN")
 			return
 		}

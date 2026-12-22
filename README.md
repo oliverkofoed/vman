@@ -121,7 +121,7 @@ curl -fsS "$VMAN_URL/v1/vms" \
   -d '{"name":"build","image":"debian-stable","vcpus":2,"ramGiB":4,"diskGiB":30,"ttl":"2h"}'
 ```
 
-Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or if a dedicated agent key is desired. Keep the private key local. Poll for `phase`, `problem`, `hostKey` and `ip`. Check the SSH host key before connecting with `ssh -o IdentitiesOnly=yes -i ~/.ssh/vman_agent root@<ip>`. Revoking a token leaves already installed SSH keys in guests.
+Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or if a dedicated agent key is desired. Keep the private key local. Poll for `phase`, `problem`, `hostKey` and `ip`. Check the SSH host key before connecting with `ssh -o IdentitiesOnly=yes -i ~/.ssh/vman_agent root@<ip>`. Token revocation withdraws its managed SSH key grants on v2 guests.
 
 | Request | Action |
 | --- | --- |
@@ -132,13 +132,33 @@ Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or
 | POST /v1/vms/{id}/stop | Shut down and retain the disk |
 | POST /v1/vms/{id}/reboot | Restart |
 | POST /v1/vms/{id}/cpu-mode | Set `{"cpuMode":"dedicated"}` on a stopped VM. Agents need power permission. |
+| POST /v1/vms/{id}/resize | Change a stopped VM, for example `{"vcpus":4,"ramGiB":8,"diskGiB":40}`. Omitted sizes stay unchanged. |
+| POST /v1/vms/{id}/clone | Copy a stopped VM in this account. Supply a fresh `name` and optional create settings. |
+| POST /v1/vms/{id}/restart-policy | Set `{"restartPolicy":"on-failure"}` or `{"restartPolicy":"manual"}`. Agents need power permission. |
 | DELETE /v1/vms/{id} | Queue deletion of disk and route memberships |
 
 Create requests accept `cpuMode` with `shared`, `reserved` or `dedicated`. Omit it to use the account default. A dedicated VM reports `pinnedCpus` as a comma-separated list in vCPU order and `cpuSlots` as the number of logical CPUs held while active.
 
-Reuse an idempotency key only for retries of one creation. Expiry runs independently of API traffic. Provider cleanup is retried in the background.
+Send a unique `Idempotency-Key` on create, clone and resize. Reuse it for retries of the same request. Agents need separate clone and resize permissions. Their VM count, scope, lifetime and size limits still apply. Expiry runs independently of API traffic. Provider cleanup is retried in the background.
+
+## Guest operations
+
+Upgrade both controller and runtime in a maintenance window with all VMs stopped. Back up the private directory first. The first launch migrates the inventory and metric samples. Install a fresh catalog and use **Images → Update** for previously cached images. Replace old guests by creating a fresh v2 VM, copying application data over SSH, testing it and switching routes before retiring the old VM. Updating an image does not modify existing disks. Custom images need the matching guest service and image configuration.
+
+- **Recovery** defaults to `manual`. With `on-failure`, a confirmed unexpected Firecracker exit holds the compute reservation for retries after 5, 15, 30, 60 and 120 seconds. Ten healthy minutes reset the counter. Stop or delete cancels recovery. A missed heartbeat alone never starts a replacement.
+- **Terminal** opens a root shell in a running v2 guest over the private runtime channel. Only the VM account's dashboard login can open it. Four sessions per account, single-use 20-second tickets, traffic limits and a 15-minute idle timeout apply. Activity records session access. Terminal contents are excluded. Check **Boot log** if the guest service is down.
+- **SSH access** defaults to all current account keys. Pass `keyNames` to select a subset. Removing an account key or expiring or revoking a token withdraws its grants. A key with another valid grant remains. `keyStatus` shows `pending` until the guest acknowledges the change, `applied` on success and `unsupported` on legacy guests. Offline guests reconcile at startup. VMAN ends identifiable managed SSH sessions. Root can copy credentials or bypass guest controls. Review independently installed keys, forwarded connections and external permissions separately.
+- **Suspend** in Accounts invalidates dashboard access, revokes API and agent tokens, and withdraws managed SSH access. Running workloads and public routes remain. Resuming restores account grants, and users must issue new tokens. Use **Remove tailnet device** on a stopped v2 VM to queue Tailscale removal and disable automatic enrollment for that VM.
+- **Cloud-init** takes `userData` up to 32 KiB starting with `#cloud-config` or a shebang. VMAN stores pending input encrypted and supplies it on a separate read-only `CIDATA` ISO. The guest reads the ISO in userspace and feeds the NoCloud seed directory. Treat input and logs inside the guest as visible to root. Poll `initialization` separately from `phase`. A running VM may still be initializing. Failed or interrupted scripts are never replayed automatically. Inspect `/var/log/cloud-init-output.log` and `/var/log/cloud-init.log` in the guest.
+- **Resize** requires a stopped VM. CPU and RAM can go up or down. Disk can only grow. VMAN stages and syncs a replacement before the atomic rename. The old disk remains in place until the copy succeeds. Check `filesystem` on the next boot. Compute placement is checked when starting.
+- **Clone** requires a stopped v2 source. The new VM gets its own ID, network addresses, machine identity, SSH host keys, Tailscale registration and first-boot state. Select keys again. Public routes and agent grants stay with the source. Assume application credentials and data on the copied filesystem are shared with the new guest.
+- **History** in Overview and Account performance includes deleted and expired VMs within the selected range. Select an archived VM for a read-only timeline. Absolute usage preserves measurements across resizing. Earlier samples use the last known size during migration. Already purged history cannot be restored.
 
 ## Storage and images
+
+New disks default to `diskPolicy: "guaranteed"` on supported ext4 and XFS storage. A failed preallocation fails the operation. Allow enough space for a full staged copy on growth or conversion. The guarantee covers private filesystem blocks on fully backed storage. Underlying thin volumes, device capacity, host snapshots and hardware failures remain the operator's responsibility. The host reserve limits admission. An unused account quota cannot prevent other host applications from consuming free space.
+
+Existing disks default to `thin`. Choose **Resize → Guaranteed** while stopped to convert one. Thin storage allocates on write, so writes can fail when storage fills. Both policies charge the logical disk size. Thin copies try a reflink where the filesystem supports it and fall back to a sparse copy. Copying a guaranteed source keeps its extents private. Reported host block counts can include shared extents.
 
 The machine directory holds `vman.db`, `master.key`, `catalog/`, `images/`, `disks/`, `jails/`, `bin/`, `tunnels/`, `tmp/` and bounded VM console logs. Keep the whole directory private. Back up the database, master key, images and disks together with VMAN stopped. Credentials and inventory are encrypted with the local master key. Guest disks, telemetry, temporary connector credentials and console logs require filesystem protection. History uses peak values in 15-second, 6-minute, 42-minute and 3-hour buckets with up to 30 days of retention. Guest-reported data is for monitoring. Capacity checks use allocated sizes.
 
@@ -161,6 +181,8 @@ The bundle script verifies pinned SHA-256 values before extracting helpers. The 
 For a fresh catalog, run `scripts/catalog.sh /absolute/path/to/catalog` as root on a trusted disposable Debian amd64 builder after bundling. It uses debootstrap, Debian archive keys, a pinned Ubuntu keyring, e2fsprogs, Python 3.11+, Go and mount namespaces. Copy that catalog directory to the VMAN machine directory. Review and refresh pinned releases and rebuild images for security updates.
 
 For local UI development only, run `npm start` or `./vman preview` on loopback. This explicit mock mode has switchable identities and simulated resources. Its optional `vman-preview.json` is separate from the live store.
+
+Set `VMAN_TEST_FEATURES=debian-stable` or `VMAN_TEST_FEATURES=ubuntu-lts` with the `TestRuntimeKVM` harness to test the v2 guest lifecycle, including installation of the `ed` package inside the disposable VM.
 
 To exercise KVM, use a disposable, empty mode-0700 directory containing the prepared `catalog/` and `bin/` with the kernel and helpers. Run the tests as root on a KVM host. Never target a real inventory.
 

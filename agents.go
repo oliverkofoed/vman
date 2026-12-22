@@ -23,6 +23,8 @@ type Grant struct {
 	secret   string
 	Lifetime int  `json:"lifetime"`
 	Count    int  `json:"count"`
+	Clone    bool `json:"clone"`
+	Resize   bool `json:"resize"`
 	Power    bool `json:"power"`
 	Delete   bool `json:"delete"`
 	Resources
@@ -47,6 +49,7 @@ func (s *Manager) invalidate(id string) {
 	for k, a := range s.credentials {
 		if a.id == id {
 			delete(s.credentials, k)
+			s.refreshAccess(a.account)
 		}
 	}
 }
@@ -108,7 +111,7 @@ func reject(w http.ResponseWriter, status int, reason string) {
 func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	a := s.credentials[digest(secret)]
-	if !ok || a == nil || a.grant != nil && a.grant.Expires <= time.Now().Unix() {
+	if !ok || a == nil || s.suspended(a.account) || a.grant != nil && a.grant.Expires <= time.Now().Unix() {
 		reject(w, 401, "Missing, expired or revoked token")
 		return
 	}
@@ -144,23 +147,47 @@ func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 	var q Action
 	key := ""
 	switch {
-	case r.Method == "POST" && len(parts) == 2:
-		if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&q); e != nil {
+	case r.Method == "POST" && (len(parts) == 2 || len(parts) == 4 && (parts[3] == "clone" || parts[3] == "resize")):
+		if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&q); e != nil {
 			reject(w, 400, "Invalid VM request")
 			return
 		}
 		q.Op = "create"
+		if current != nil {
+			q.Op = parts[3]
+			q.ID = current.ID
+			q.Image = current.Image
+			if g != nil && (q.Op == "clone" && !g.Clone || q.Op == "resize" && !g.Resize) {
+				reject(w, 403, "Permission required")
+				return
+			}
+			if q.CPU == 0 {
+				q.CPU = current.CPU
+			}
+			if q.RAM == 0 {
+				q.RAM = current.RAM
+			}
+			if q.Disk == 0 {
+				q.Disk = current.Disk
+			}
+		}
 		if k := r.Header.Get("Idempotency-Key"); k != "" {
 			key = "api/" + a.id + "/" + k
+			if current != nil {
+				key = "op/" + q.Op + "/" + current.ID + "/" + key
+			}
 			if v, ok := s.requests[key]; ok {
 				out.Encode(v)
 				return
 			}
 		}
 		if g != nil {
-			if len(list) >= g.Count || q.CPU > g.CPU || q.RAM > g.RAM || q.Disk > g.Disk {
+			if q.Op != "resize" && len(list) >= g.Count || q.CPU > g.CPU || q.RAM > g.RAM || q.Disk > g.Disk {
 				reject(w, 403, "Agent VM limit exceeded")
 				return
+			}
+			if q.Op == "resize" {
+				break
 			}
 			limit := time.Duration(g.Lifetime) * time.Hour
 			if q.TTL == "" {
@@ -176,19 +203,20 @@ func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	case r.Method == "POST" && len(parts) == 4 && parts[3] == "cpu-mode":
+	case r.Method == "POST" && len(parts) == 4 && (parts[3] == "cpu-mode" || parts[3] == "restart-policy"):
 		if g != nil && !g.Power {
 			reject(w, 403, "Power controls disabled")
 			return
 		}
 		var payload struct {
+			Restart string `json:"restartPolicy"`
 			CPUMode string `json:"cpuMode"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&payload) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&payload) != nil {
 			reject(w, 400, "Invalid CPU mode request")
 			return
 		}
-		q = Action{Op: "cpu-mode", ID: current.ID, CPUMode: payload.CPUMode}
+		q = Action{Op: parts[3], Restart: payload.Restart, ID: current.ID, CPUMode: payload.CPUMode}
 	case r.Method == "POST" && len(parts) == 4 && slices.Contains([]string{"start", "stop", "reboot"}, parts[3]):
 		if g != nil && !g.Power {
 			reject(w, 403, "Power controls disabled")
@@ -208,18 +236,23 @@ func (s *Manager) vmAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Actor = a.account
+	q.issuer = a.id
 	result, err := s.apply(q)
 	if err != nil {
 		reject(w, 422, err.Error())
 		return
 	}
-	if q.Op == "create" {
+	if q.idempotent() {
 		v := result.(VM)
-		a.machines[v.ID] = true
+		if q.Op != "resize" {
+			a.machines[v.ID] = true
+		}
 		if key != "" {
 			s.requests[key] = v
 		}
-		w.WriteHeader(http.StatusCreated)
+		if q.Op != "resize" {
+			w.WriteHeader(http.StatusCreated)
+		}
 	}
 	out.Encode(result)
 }

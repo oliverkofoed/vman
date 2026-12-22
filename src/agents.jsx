@@ -66,6 +66,21 @@ function instructions(g, token, actor, data) {
           'POST   /v1/vms/{id}/cpu-mode  Change while stopped with {"cpuMode":"shared"}',
         ]
       : []),
+    ...(data.actor
+      ? [
+          "Optional create settings include diskPolicy (guaranteed or thin), restartPolicy (manual or on-failure) and userData (up to 32 KiB of #cloud-config or a #! script). Check initialization for ready or failed. Managed SSH grants end with this token on v2 guests.",
+        ]
+      : []),
+    ...(g.resize
+      ? [
+          "POST /v1/vms/{id}/resize  Stop first. Send vcpus, ramGiB and diskGiB. Disk may only grow.",
+        ]
+      : []),
+    ...(g.clone
+      ? [
+          "POST /v1/vms/{id}/clone   Stop first. Send a new name, fresh sshPublicKey and optional create settings.",
+        ]
+      : []),
     ...(g.delete
       ? [
           "DELETE /v1/vms/{id}         Delete the VM and its disk only when requested",

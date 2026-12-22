@@ -23,6 +23,7 @@ import (
 )
 
 type asset struct {
+	GuestVersion                       int
 	ID, Name, OS, Version, URL, SHA256 string
 	Bytes                              int64
 }
@@ -184,6 +185,11 @@ func (s *Manager) cache(id string, update bool) error {
 		s.Lock()
 		return s.cache(id, update)
 	}
+	if err := s.checkSpace(a.Bytes); err != nil {
+		return err
+	}
+	s.live.transfers += a.Bytes
+	defer func() { s.live.transfers -= a.Bytes }()
 	done := make(chan struct{})
 	s.live.downloads[id] = done
 	s.Unlock()
@@ -251,7 +257,11 @@ func (s *Manager) imageAction(q Action) (any, error) {
 		own = ""
 	}
 	n := q.size
-	s.live.Assets[id] = asset{ID: id, Bytes: n, SHA256: q.SHA}
+	meta := asset{ID: id, Bytes: n, SHA256: q.SHA}
+	if q.Op == "snapshot" {
+		meta.GuestVersion = s.find(q.ID).GuestVersion
+	}
+	s.live.Assets[id] = meta
 	s.Images = append(s.Images, Image{id, q.Name, "Custom", "1", fmt.Sprintf("%d MiB", n>>20), true, own, source, nil})
 	if e := s.capacity(s.Accounts, s.VMs, s.Reserve, s.Factor); e != nil {
 		return nil, e
@@ -273,15 +283,31 @@ func (s *Manager) stage(q *Action) error {
 	var err error
 	if q.Op == "snapshot" {
 		v := s.find(q.ID)
-		if v == nil || v.Account != q.Actor || v.Phase != "stopped" || q.Public || s.live.busy[v.ID] {
+		if v == nil || v.Account != q.Actor || !s.stopped(v) || q.Public {
 			return errors.New("snapshots require a stopped VM and private visibility")
 		}
+		if err := s.checkSpace(int64(v.Disk) << 30); err != nil {
+			return err
+		}
+		remaining = int64(v.Disk) << 30
 		s.live.busy[v.ID] = true
 		defer delete(s.live.busy, v.ID)
 		r, err = os.Open(s.disk(v.ID))
 	} else if !shaPattern.MatchString(q.SHA) {
 		return errors.New("enter the uncompressed SHA-256")
 	}
+	if q.Op != "snapshot" {
+		free, e := s.workingSpace()
+		if e != nil {
+			return e
+		}
+		remaining = min(remaining, free, 32<<30)
+		if remaining <= 0 {
+			return errors.New("insufficient free disk for staging")
+		}
+	}
+	s.live.transfers += remaining
+	defer func() { s.live.transfers -= remaining }()
 	s.Unlock()
 	defer s.Lock()
 	if q.Op != "snapshot" {
@@ -337,36 +363,64 @@ func remove(path string) error {
 	}
 	return e
 }
-func cloneDisk(src, dest string, size int64) error {
+func makeDisk(src, dest string, size int64, policy string, allowSharing bool, headroom int64) (string, error) {
 	in, e := os.Open(src)
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer in.Close()
 	st, e := in.Stat()
 	if e != nil {
-		return e
+		return "", e
 	}
 	if st.Size() > size {
-		return errors.New("disk is smaller than the selected image")
+		return "", errors.New("source exceeds target disk")
 	}
-	f, e := os.CreateTemp(filepath.Dir(dest), ".disk-")
+	dir := filepath.Dir(dest)
+	f, e := os.CreateTemp(dir, ".disk-")
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer f.Close()
 	defer os.Remove(f.Name())
-	if e = copyDisk(f, in); e != nil {
-		return e
+	method := "copy"
+	if policy == "guaranteed" {
+		// A regular buffered copy prevents shared extents from being introduced
+		// by copy_file_range. Allocate the remaining space before committing.
+		if e = preallocate(f, size); e != nil {
+			return "", e
+		}
+		if _, e = io.Copy(struct{ io.Writer }{f}, struct{ io.Reader }{in}); e != nil {
+			return "", e
+		}
+	} else if policy == "thin" {
+		if allowSharing && reflink(f, in) {
+			method = "reflink"
+		} else if e = copyDisk(f, in); e != nil {
+			return "", e
+		}
+	} else {
+		return "", errors.New("unknown disk policy")
 	}
 	if e = f.Truncate(size); e != nil {
-		return e
+		return "", e
 	}
 	if e = f.Sync(); e != nil {
-		return e
+		return "", e
 	}
 	if e = f.Close(); e != nil {
-		return e
+		return "", e
 	}
-	return os.Rename(f.Name(), dest)
+	d, e := os.Open(dir)
+	if e != nil {
+		return "", e
+	}
+	defer d.Close()
+	if free, err := freeBytes(dir); err != nil || free < headroom {
+		return "", errors.New("insufficient free disk after host reserve")
+	}
+	if e = os.Rename(f.Name(), dest); e != nil {
+		return "", e
+	}
+	return method, d.Sync()
 }

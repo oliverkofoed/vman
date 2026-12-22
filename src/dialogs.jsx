@@ -1,3 +1,4 @@
+import { BootLog, Terminal } from "./Guest";
 import React, { useState } from "react";
 import {
   Check,
@@ -28,9 +29,17 @@ import {
   cpuLabels,
 } from "./ui";
 const confirmations = {
+  device: [
+    "Remove tailnet device",
+    "VMAN will request removal from Tailscale and skip enrollment on future boots. Re-enable enrollment here to join again.",
+  ],
+  suspend: [
+    "Suspend account",
+    "End dashboard sessions, revoke tokens and withdraw managed SSH keys. Running VMs, public routes, manual keys and tailnet access remain. Resuming restores account keys only.",
+  ],
   "revoke-agent": [
     "Revoke agent access",
-    "API access ends immediately. Existing VMs keep their expiry. Revocation does not remove SSH keys from guests.",
+    "API access ends immediately. Existing VMs keep their expiry. VMAN withdraws this token’s managed SSH grants on supported guests. Independently installed keys and tailnet access remain.",
   ],
   delete: [
     "Delete VM",
@@ -49,7 +58,10 @@ const confirmations = {
     "Disconnect domain",
     "First unpublish any routes using this domain.",
   ],
-  "remove-key": ["Remove SSH key", "New VMs will no longer receive this key."],
+  "remove-key": [
+    "Remove SSH key",
+    "Remove this grant from new and existing guests. Offline guests update on boot. Other grants for the same key remain valid.",
+  ],
   "remove-image": ["Remove image", "Existing VMs keep their private disks."],
   unpublish: ["Unpublish route", "The target machines will keep running."],
 };
@@ -104,7 +116,7 @@ function Form({ children, submit, label, danger, disabled }) {
 }
 const sizes = (f) =>
   Object.fromEntries(resources.map((k) => [k, Number(f[k])]));
-function Sizing({ initial, host = false, policy, set }) {
+function Sizing({ initial, minimum = 4, host = false, policy, set }) {
   const { data } = useApp();
   return (
     <div className={policy ? "policy" : "sizing"}>
@@ -114,7 +126,7 @@ function Sizing({ initial, host = false, policy, set }) {
             label={units[i]}
             name={k}
             type="number"
-            min={host ? 0 : i === 2 && !policy ? 4 : 1}
+            min={host ? 0 : i === 2 && !policy ? minimum : 1}
             max={
               policy
                 ? (data.hardware || hardware)[i] * 4
@@ -183,12 +195,87 @@ function ChangeCPU({ vm }) {
   );
 }
 
-function Create({ image }) {
+function DiskOptions({ policy, set, locked, amount, copy }) {
+  return (
+    <label className="field">
+      Disk allocation
+      <Select label="Disk allocation" value={policy} onChange={set}>
+        <option value="guaranteed">Guaranteed · preallocate full disk</option>
+        {!locked && <option value="thin">Thin · allocate on write</option>}
+      </Select>
+      <small>
+        {policy === "guaranteed"
+          ? "Private copy · " + amount + " GiB of working space for a new disk."
+          : (copy ? "Try copy-on-write, otherwise copy the disk. " : "") +
+            "Writes can fail if the host fills up."}{" "}
+        The full disk counts against quota.
+      </small>
+    </label>
+  );
+}
+function Resize({ vm }) {
+  const { accountById, run, vms } = useApp(),
+    a = accountById(vm.account);
+  const [mode, setMode] = useState(vm.cpuMode || "shared"),
+    [policy, setPolicy] = useState(vm.diskPolicy || "thin"),
+    [disk, setDisk] = useState(vm.diskGiB);
+  const [key] = useState(() => crypto.randomUUID());
+  const remaining =
+    a.diskGiB -
+    total(
+      vms.filter((v) => v.account === a.id),
+      "diskGiB",
+    );
+  return (
+    <Form
+      label="Resize VM"
+      disabled={disk < vm.diskGiB || disk > vm.diskGiB + remaining}
+      submit={(f) =>
+        run(
+          "resize",
+          { id: vm.id, ...sizes(f), cpuMode: mode, diskPolicy: policy },
+          key,
+        )
+      }
+    >
+      <div className="note">
+        {vm.name} · {vm.vcpus} vCPU · {vm.ramGiB} GiB RAM · {vm.diskGiB} GiB
+        disk
+      </div>
+      <div
+        onChange={(e) => {
+          if (e.target.name === "diskGiB") setDisk(Number(e.target.value));
+        }}
+      >
+        <Sizing initial={vm} minimum={vm.diskGiB} />
+      </div>
+      <small>
+        Disk can only grow. {remaining + vm.diskGiB - disk} GiB quota left after
+        resizing. CPU and RAM are checked again at start.
+      </small>
+      <CPUChoice account={a} mode={mode} set={setMode} />
+      <DiskOptions
+        policy={policy}
+        set={setPolicy}
+        amount={disk}
+        locked={vm.diskPolicy === "guaranteed"}
+        copy
+      />
+    </Form>
+  );
+}
+function Create({ image, source }) {
   const { images, actor, run, vms, data } = useApp();
   const [cpuMode, setMode] = useState(
-    actor.reserved[0] ? "reserved" : "shared",
+    source?.cpuMode || (actor.reserved[0] ? "reserved" : "shared"),
   );
-  const [choice, choose] = useState(image || images[0]),
+  const [keyNames, setKeys] = useState(actor.keys || []);
+  const [diskPolicy, setPolicy] = useState("guaranteed"),
+    [disk, setDisk] = useState(source?.diskGiB || Math.min(30, actor.diskGiB)),
+    [restartPolicy, setRestart] = useState("manual");
+  const [choice, choose] = useState(
+      source ? { id: source.image } : image || images[0],
+    ),
     [ttl, setTtl] = useState("");
   const [key] = useState(() => crypto.randomUUID());
   const remaining = resources.map(
@@ -201,17 +288,28 @@ function Create({ image }) {
   );
   return (
     <Form
-      label="Create VM"
+      label={source ? "Clone VM" : "Create VM"}
       disabled={
         !choice ||
         (cpuMode === "dedicated" && data.wholeCores === 0) ||
         !!data.unavailable ||
-        (!!data.actor && !actor.keys?.length)
+        (!!data.actor && !keyNames.length)
       }
       submit={async (f) => {
         const v = await run(
-          "create",
-          { name: f.name, image: choice.id, ...sizes(f), cpuMode, ttl },
+          source ? "clone" : "create",
+          {
+            name: f.name,
+            id: source?.id,
+            image: choice.id,
+            ...sizes(f),
+            cpuMode,
+            ttl,
+            diskPolicy,
+            restartPolicy,
+            userData: f.userData,
+            keyNames,
+          },
           key,
         );
         location.hash = "vm/" + v.id;
@@ -222,6 +320,7 @@ function Create({ image }) {
         label={"Machine name · " + actor.name}
         name="name"
         placeholder="e.g. web-03"
+        defaultValue={source ? source.name + "-copy" : ""}
         pattern="[a-z0-9][a-z0-9\-]*"
         maxLength={63}
       />
@@ -233,39 +332,54 @@ function Create({ image }) {
       )}
       {data.actor && !actor.tail && (
         <div className="note">
-          This VM will be reachable from other VMs in your account only. To SSH
+          Use the terminal or connect from another VM in this account. To SSH
           from your computer, connect Tailscale in{" "}
           <a href="#settings">Settings</a> first.
         </div>
       )}
       {!choice && <p>No images installed. Add an image on the Images page.</p>}
-      <div className="field">
-        Image
-        <div className="chooser">
-          {images.map((m) => (
-            <button
-              type="button"
-              className={choice.id === m.id ? "selected" : ""}
-              key={m.id}
-              onClick={() => choose(m)}
-            >
-              <OS os={m.os} />
-              <span>
-                {m.name}
-                <small>{m.cached ? "Cached" : "Download · " + m.size}</small>
-              </span>
-              {choice.id === m.id && <Check size={15} />}
-            </button>
-          ))}
+      {source ? (
+        <div className="note">
+          Copy the stopped disk of <strong>{source.name}</strong>. The clone
+          gets fresh identities, account SSH keys and no routes. Application
+          files and manually stored credentials can carry over.
         </div>
-      </div>
-      <div>
+      ) : (
+        <div className="field">
+          Image
+          <div className="chooser">
+            {images.map((m) => (
+              <button
+                type="button"
+                className={choice.id === m.id ? "selected" : ""}
+                key={m.id}
+                onClick={() => choose(m)}
+              >
+                <OS os={m.os} />
+                <span>
+                  {m.name}
+                  <small>{m.cached ? "Cached" : "Download · " + m.size}</small>
+                </span>
+                {choice.id === m.id && <Check size={15} />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div
+        onChange={(e) => {
+          if (e.target.name === "diskGiB") setDisk(Number(e.target.value));
+        }}
+      >
         <Sizing
-          initial={{
-            vcpus: Math.min(2, actor.vcpus),
-            ramGiB: Math.min(4, actor.ramGiB),
-            diskGiB: Math.min(30, actor.diskGiB),
-          }}
+          minimum={source?.diskGiB}
+          initial={
+            source || {
+              vcpus: Math.min(2, actor.vcpus),
+              ramGiB: Math.min(4, actor.ramGiB),
+              diskGiB: Math.min(30, actor.diskGiB),
+            }
+          }
         />
         <small className="help">
           Remaining quota · {remaining[0]} vCPUs · {remaining[1]} GiB RAM ·{" "}
@@ -273,6 +387,25 @@ function Create({ image }) {
         </small>
       </div>
       <CPUChoice account={actor} mode={cpuMode} set={setMode} />
+      <DiskOptions
+        policy={diskPolicy}
+        set={setPolicy}
+        amount={disk}
+        copy={!!source && source.diskPolicy !== "guaranteed"}
+      />
+      <label className="field">
+        Automatic recovery
+        <Select
+          label="Automatic recovery"
+          value={restartPolicy}
+          onChange={setRestart}
+        >
+          <option value="manual">Manual restart</option>
+          <option value="on-failure">
+            Restart on failure · up to 5 attempts
+          </option>
+        </Select>
+      </label>
       <label className="field">
         Lifetime
         <Select label="Lifetime" value={ttl} onChange={setTtl}>
@@ -284,10 +417,51 @@ function Create({ image }) {
           ))}
         </Select>
       </label>
+      {data.actor && !!actor.keys?.length && (
+        <details className="provision">
+          <summary>
+            Managed SSH access · {keyNames.length} of {actor.keys.length} keys
+          </summary>
+          {actor.keys.map((k) => (
+            <label key={k} className="list-row">
+              <input
+                type="checkbox"
+                checked={keyNames.includes(k)}
+                onChange={(e) =>
+                  setKeys(
+                    e.target.checked
+                      ? [...keyNames, k]
+                      : keyNames.filter((i) => i !== k),
+                  )
+                }
+              />
+              {k}
+            </label>
+          ))}
+          {!keyNames.length && <small>Choose at least one key.</small>}
+        </details>
+      )}
+      <details className="provision">
+        <summary>Advanced · Cloud-init</summary>
+        <label className="field">
+          First-boot user data
+          <textarea
+            name="userData"
+            rows={7}
+            maxLength={32768}
+            spellCheck={false}
+            placeholder={"#cloud-config\npackages:\n  - git"}
+          />
+          <small>
+            Up to 32 KiB of cloud-config or a #! script. Guest root can read it.
+            Avoid long-lived secrets.
+          </small>
+        </label>
+      </details>
       <div className="note flex">
         <OS os="Tailscale" size={18} />
         {actor.tail ? "Auto-join " + actor.tail : "No tailnet connected"} ·{" "}
-        {actor.keys?.length || 0} SSH keys
+        {keyNames.length} SSH keys
       </div>
     </Form>
   );
@@ -676,7 +850,10 @@ export default function Dialogs({ modal }) {
   const { type, props: p } = modal;
   const { run, close, actor, data } = useApp();
   const titles = {
-    create: "Create VM",
+    create: p.source ? "Clone VM" : "Create VM",
+    resize: "Resize VM",
+    terminal: "Terminal · " + p.vm?.name,
+    boot: "Boot log · " + p.vm?.name,
     "cpu-mode": "Change CPU mode",
     "add-image": "Add image",
     route: p.route ? "Edit route" : "Publish route",
@@ -695,6 +872,12 @@ export default function Dialogs({ modal }) {
   const title = type === "confirm" ? action[0] : titles[type];
   function content() {
     switch (type) {
+      case "resize":
+        return <Resize {...p} />;
+      case "terminal":
+        return <Terminal {...p} />;
+      case "boot":
+        return <BootLog {...p} />;
       case "cpu-mode":
         return <ChangeCPU {...p} />;
       case "create":
@@ -724,6 +907,8 @@ export default function Dialogs({ modal }) {
                         lifetime: +f.lifetime,
                         count: +f.count,
                         power: !!f.power,
+                        clone: !!f.clone,
+                        resize: !!f.resize,
                         delete: !!f.delete,
                       },
                     }
@@ -769,6 +954,14 @@ export default function Dialogs({ modal }) {
                   start, stop and reboot
                 </label>
                 <label>
+                  <input type="checkbox" name="clone" /> Allow cloning stopped
+                  VMs
+                </label>
+                <label>
+                  <input type="checkbox" name="resize" /> Allow resizing stopped
+                  VMs
+                </label>
+                <label>
                   <input type="checkbox" name="delete" defaultChecked /> Allow
                   deletion
                 </label>
@@ -808,7 +1001,9 @@ export default function Dialogs({ modal }) {
           <Form
             label={action[0]}
             danger
-            submit={() => run(p.op, { id: p.id, name: p.name })}
+            submit={() =>
+              run(p.op, { id: p.id, name: p.name, enabled: p.enabled })
+            }
           >
             <p>
               <strong>{p.label || p.name}</strong>
@@ -909,7 +1104,11 @@ export default function Dialogs({ modal }) {
     }
   }
   return (
-    <Overlay title={title} close={close}>
+    <Overlay
+      title={title}
+      close={close}
+      wide={type === "terminal" || type === "boot"}
+    >
       {content()}
     </Overlay>
   );

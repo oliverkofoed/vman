@@ -55,6 +55,7 @@ func main() {
 	flags.StringVar(&direct.logins, "login-dir", "", "private dashboard login directory")
 	flags.Parse(os.Args[min(len(os.Args), 2):])
 	if mode == "runtime" {
+		os.Setenv("TMPDIR", *dir+"/tmp")
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		if err := runRuntime(ctx, *dir, *inherited); err != nil {
@@ -197,6 +198,7 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 		return e
 	}
 	defer s.live.close()
+	defer s.stopTerminals()
 	s.live.startup = hostStartup(dir, bootArgs)
 	if e = installBundle(dir); e != nil {
 		return e
@@ -354,7 +356,7 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 		s.Lock()
 		permitted := false
 		for _, a := range s.Accounts {
-			if strings.EqualFold(a.Email, login) {
+			if !a.Suspended && strings.EqualFold(a.Email, login) {
 				permitted = true
 			}
 		}
@@ -368,16 +370,32 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 			return
 		}
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Minute))
+		size := r.ContentLength
+		if size < 0 {
+			size = 8 << 30
+		}
+		s.Lock()
+		spaceErr := s.checkSpace(size)
+		if spaceErr == nil {
+			s.live.transfers += size
+		}
+		s.Unlock()
+		if spaceErr != nil {
+			<-s.live.uploads
+			reject(w, 422, spaceErr.Error())
+			return
+		}
+		release := func() { s.Lock(); s.live.transfers -= size; s.Unlock(); <-s.live.uploads }
 		f, err := os.CreateTemp(s.live.dir+"/tmp", "upload-")
 		if err != nil {
-			<-s.live.uploads
+			release()
 			reject(w, 500, "Upload unavailable")
 			return
 		}
 		defer os.Remove(f.Name())
 		_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, 8<<30))
 		f.Close()
-		<-s.live.uploads
+		release()
 		if err != nil {
 			reject(w, 400, "Upload failed or exceeds 8 GiB")
 			return
@@ -391,11 +409,11 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(b))
-		if !api && (r.URL.Path != "/v1/action" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || json.Unmarshal(b, &q) != nil) {
+		if !api && (r.URL.Path != "/v1/action" && r.URL.Path != "/v1/terminal-ticket" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || json.Unmarshal(b, &q) != nil) {
 			reject(w, 400, "Invalid action")
 			return
 		}
-	} else if !api && (r.Method != "GET" || r.URL.Path != "/v1/state") {
+	} else if !api && (r.Method != "GET" || r.URL.Path != "/v1/state" && r.URL.Path != "/v1/history" && r.URL.Path != "/v1/boot-log") {
 		reject(w, 404, "Unknown endpoint")
 		return
 	}
@@ -403,13 +421,27 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 	if !api {
 		q.Actor = ""
 		for _, a := range s.Accounts {
-			if strings.EqualFold(a.Email, login) {
+			if !a.Suspended && strings.EqualFold(a.Email, login) {
 				q.Actor = a.ID
 			}
 		}
 		if q.Actor == "" {
 			s.Unlock()
 			reject(w, 403, "Invitation required")
+			return
+		}
+		if r.URL.Path == "/v1/terminal-ticket" || r.URL.Path == "/v1/boot-log" {
+			s.guestPage(w, r, q)
+			return
+		}
+		if r.URL.Path == "/v1/history" {
+			value, e := s.archived(q.Actor, r.URL.Query())
+			s.Unlock()
+			if e != nil {
+				reject(w, 400, e.Error())
+				return
+			}
+			json.NewEncoder(w).Encode(value)
 			return
 		}
 		if r.Method == "GET" {
@@ -459,13 +491,16 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 		key := r.Header.Get("Idempotency-Key")
 		if key != "" {
 			key = "dashboard/" + q.Actor + "/" + key
+			if q.Op != "create" {
+				key = q.Op + "/" + q.ID + "/" + key
+			}
 		}
 		var value any
-		if old, ok := s.requests[key]; q.Op == "create" && ok {
+		if old, ok := s.requests[key]; q.idempotent() && ok {
 			value = old
 		} else {
 			value, e = s.apply(q)
-			if e == nil && q.Op == "create" && key != "" {
+			if e == nil && q.idempotent() && key != "" {
 				s.requests[key] = value.(VM)
 			}
 		}
@@ -509,6 +544,7 @@ func dashboardHandler(s *Manager, scheme, site string, login func(*http.Request)
 	mux := http.NewServeMux()
 	d, _ := fs.Sub(web, "static/dist")
 	mux.Handle("/", http.FileServer(http.FS(d)))
+	mux.HandleFunc("/v1/terminal", func(w http.ResponseWriter, r *http.Request) { s.terminal(w, r, login) })
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { s.liveAPI(w, r, login) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != site || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != scheme+"://"+site || requirePeer && login(r) == "" {
