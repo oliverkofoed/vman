@@ -218,8 +218,8 @@ func (s *Manager) cache(id string, update bool) error {
 }
 func (s *Manager) imageAction(q Action) (any, error) {
 	if q.Op == "cache" || q.Op == "update" {
-		if q.Op == "update" && q.Actor != liveOwner {
-			return nil, errors.New("owner only")
+		if q.Op == "update" && !s.isAdmin(q.Actor) {
+			return nil, errors.New("server admin required")
 		}
 		return nil, s.cache(q.ID, q.Op == "update")
 	}
@@ -253,7 +253,7 @@ func (s *Manager) imageAction(q Action) (any, error) {
 	}
 	id := makeID()
 	own := q.Actor
-	if q.Public && q.Actor == liveOwner {
+	if q.Public && s.isAdmin(q.Actor) {
 		own = ""
 	}
 	n := q.size

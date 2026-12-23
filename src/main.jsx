@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 import {
   AppContext,
+  roleLabel,
+  isOwner,
   useApp,
   Menu,
   Item,
@@ -138,7 +140,7 @@ function Sidebar({ page, collapse }) {
             <Avatar name={actor.name} />
             <span className="profile-name">
               {actor.name}
-              <small>{admin ? "Server owner" : "Member"}</small>
+              <small>{roleLabel(actor)}</small>
             </span>
           </a>
         ) : (
@@ -160,7 +162,7 @@ function Sidebar({ page, collapse }) {
                   <Avatar name={actor.name} />
                   <span className="profile-name">
                     {actor.name}
-                    <small>{admin ? "Server owner" : "Member"}</small>
+                    <small>{roleLabel(actor)}</small>
                   </span>
                   <ChevronsUpDown size={15} />
                 </>
@@ -474,7 +476,9 @@ export function App() {
     );
   const accountById = (id) => data.accounts.find((a) => a.id === id);
   const actor = accountById(data.actor || acting) || data.accounts[0],
-    admin = data.actor ? data.admin : actor.id === "oliver";
+    admin = data.actor
+      ? data.admin
+      : !actor.suspended && (isOwner(actor) || actor.role === "admin");
   const vms = data.vms.filter((v) => admin || v.account === actor.id);
   const images = data.images.filter((i) => !i.owner || i.owner === actor.id);
   const events = data.events.filter((e) => admin || e.account === actor.id);

@@ -24,8 +24,13 @@ export const cpuLabels = {
   reserved: "Reserved",
   dedicated: "Dedicated",
 };
+export const isOwner = (account) => ["owner", "oliver"].includes(account?.id);
+export function roleLabel(account) {
+  if (isOwner(account)) return "Server owner";
+  return account.role === "admin" ? "Server admin" : "Member";
+}
 export function cpuModes(account) {
-  const max = ["owner", "oliver"].includes(account.id)
+  const max = isOwner(account)
     ? "dedicated"
     : account.maxCpuMode || (account.reserved[0] ? "reserved" : "shared");
   const modes = Object.keys(cpuLabels);

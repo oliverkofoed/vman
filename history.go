@@ -98,9 +98,10 @@ func (s *Manager) archived(actor string, q url.Values) (any, error) {
 	list := []Archived{}
 	data := map[string]map[string][][11]float64{}
 	next := 0
+	admin := s.isAdmin(actor)
 	for i := len(s.Archive) - 1 - offset; i >= 0; i-- {
 		a := s.Archive[i]
-		if a.Deleted <= after || a.Deleted <= now-retention || a.Account != actor && actor != liveOwner || q.Get("account") != "" && q.Get("account") != a.Account || q.Get("id") != "" && a.ID != q.Get("id") {
+		if a.Deleted <= after || a.Deleted <= now-retention || a.Account != actor && !admin || q.Get("account") != "" && q.Get("account") != a.Account || q.Get("id") != "" && a.ID != q.Get("id") {
 			continue
 		}
 		if len(list) >= 64 {

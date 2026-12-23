@@ -352,10 +352,11 @@ func filter[T any](items []T, keep func(T) bool) []T {
 func (s *Manager) view(id string) any {
 	st := s.State
 	st.Archive = nil
-	if id == liveOwner {
+	admin := s.isAdmin(id)
+	if admin {
 		st.Startup = s.live.startup.status()
 	}
-	allow := func(a string) bool { return a == id || id == liveOwner }
+	allow := func(a string) bool { return a == id || admin }
 	st.Accounts = filter(st.Accounts, func(a Account) bool { return allow(a.ID) })
 	st.Events = filter(st.Events, func(a Event) bool { return allow(a.Account) })
 	st.VMs = filter(st.VMs, func(a VM) bool { return allow(a.Account) })
@@ -390,7 +391,7 @@ func (s *Manager) view(id string) any {
 		Address     string `json:"address"`
 		Unavailable string `json:"unavailable"`
 		FreeBytes   int64  `json:"freeBytes"`
-	}{st, id, id == liveOwner, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
+	}{st, id, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

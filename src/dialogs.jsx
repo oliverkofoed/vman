@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useApp,
+  isOwner,
   Button,
   IconButton,
   OS,
@@ -692,9 +693,12 @@ function RouteForm({ route, vm }) {
   );
 }
 function Person({ account }) {
-  const { run, data } = useApp();
+  const { run, data, actor } = useApp();
   const [reserve, set] = useState(account?.reserved || [false, false, false]);
-  const owner = account && ["oliver", "owner"].includes(account.id);
+  const owner = isOwner(account);
+  const canSetRole = !owner && account?.id !== actor.id;
+  const initialRole = account?.role || "member";
+  const [role, setRole] = useState(initialRole);
   const [permission, setPermission] = useState(
     account?.maxCpuMode || (account?.reserved[0] ? "reserved" : "shared"),
   );
@@ -712,6 +716,7 @@ function Person({ account }) {
             id: account?.id || "",
             name: f.name,
             email: f.email,
+            role: canSetRole && role !== initialRole ? role : undefined,
             reserved: reserve,
             maxCpuMode: limit,
             ...sizes(f),
@@ -728,6 +733,20 @@ function Person({ account }) {
         placeholder="name@example.com"
         defaultValue={account?.email}
       />
+      {canSetRole && (
+        <label className="field">
+          Server role
+          <Select label="Server role" value={role} onChange={setRole}>
+            <option value="member">Member</option>
+            <option value="admin">Server admin</option>
+          </Select>
+          <small>
+            {role === "admin"
+              ? "Can grant admin access, change server settings and quotas, and stop or delete anyone’s VMs."
+              : "Can manage their own VMs within the limits below."}
+          </small>
+        </label>
+      )}
       <Sizing
         policy={reserve}
         set={set}

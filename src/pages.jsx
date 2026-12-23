@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import {
   useApp,
+  isOwner,
+  roleLabel,
   Page,
   Panel,
   Empty,
@@ -949,7 +951,12 @@ export function Accounts() {
                     <Avatar name={a.name} />
                     <div>
                       <strong>
-                        {a.name}
+                        {a.name}{" "}
+                        {(isOwner(a) || a.role === "admin") && (
+                          <Badge tone="muted" dot={false}>
+                            {roleLabel(a)}
+                          </Badge>
+                        )}
                         {a.suspended ? " · Suspended" : ""}
                       </strong>
                       <small>{a.email}</small>
@@ -988,7 +995,7 @@ export function Accounts() {
                 ))}
                 <td>
                   <div className="actions">
-                    {a.id !== actor.id && (
+                    {a.id !== actor.id && !isOwner(a) && (
                       <IconButton
                         icon={a.suspended ? UserRoundCheck : UserRoundX}
                         label={(a.suspended ? "Resume " : "Suspend ") + a.name}

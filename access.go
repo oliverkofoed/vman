@@ -16,12 +16,24 @@ import (
 
 type keyGrant struct{ Key, Name, Issuer string }
 
+// The original owner is identified by the existing store, including stores
+// created before roles were added. Never derive authority from a submitted role.
+func (s *Manager) isOwner(id string) bool {
+	return s.live == nil && id == owner || s.live != nil && id == liveOwner
+}
+
+func (s *Manager) isAdmin(id string) bool {
+	return slices.ContainsFunc(s.Accounts, func(a Account) bool {
+		return a.ID == id && !a.Suspended && (s.isOwner(id) || a.Role == "admin")
+	})
+}
+
 func (s *Manager) suspended(id string) bool {
 	return slices.ContainsFunc(s.Accounts, func(a Account) bool { return a.ID == id && a.Suspended })
 }
 func (s *Manager) suspend(q Action, admin bool) (any, error) {
-	if !admin || q.Enabled == nil || q.ID == q.Actor {
-		return nil, errors.New("only the server owner can suspend another account")
+	if !admin || q.Enabled == nil || q.ID == q.Actor || s.isOwner(q.ID) {
+		return nil, errors.New("you cannot change suspension for this account")
 	}
 	for i := range s.Accounts {
 		a := &s.Accounts[i]

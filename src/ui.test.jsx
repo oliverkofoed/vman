@@ -469,3 +469,49 @@ test("create with provisioning, resize and clone through the dashboard", async (
   fireEvent.click(modal().getByRole("button", { name: "Clone VM" }));
   await screen.findByRole("heading", { level: 1, name: /cloud-test-copy/ });
 });
+
+test("invite a server admin and revoke access from Accounts", async () => {
+  await show("accounts");
+  fireEvent.click(button("Invite user"));
+  const form = within(screen.getByRole("dialog"));
+  const role = form.getByLabelText("Server role");
+  expect(role.value).toBe("member");
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "Sam Admin" },
+  });
+  fireEvent.change(form.getByLabelText("Tailscale identity"), {
+    target: { value: "sam@example.com" },
+  });
+  fireEvent.change(role, { target: { value: "admin" } });
+  expect(form.getByText(/stop or delete/)).toBeTruthy();
+  fireEvent.click(button("Create invitation"));
+  const row = () => within(screen.getByRole("row", { name: /Sam Admin/ }));
+  await screen.findByRole("row", { name: /Sam Admin/ });
+  expect(row().getByText("Server admin")).toBeTruthy();
+  fireEvent.click(button("Switch account"));
+  fireEvent.click(button(/^SA Sam Admin$/));
+  await screen.findByRole("heading", { name: "Overview" });
+  fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
+  await screen.findByRole("heading", { name: "Accounts" });
+  expect(
+    screen.queryByRole("button", { name: "Suspend Oliver Kofoed" }),
+  ).toBeNull();
+  fireEvent.click(button("Edit Oliver Kofoed"));
+  expect(screen.queryByLabelText("Server role")).toBeNull();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Switch account"));
+  fireEvent.click(button(/^OK Oliver Kofoed$/));
+  await screen.findByRole("heading", { name: "Overview" });
+  fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Sam Admin" }),
+  );
+  fireEvent.change(screen.getByLabelText("Server role"), {
+    target: { value: "member" },
+  });
+  fireEvent.click(button("Save changes"));
+  await waitFor(() => expect(row().queryByText("Server admin")).toBeNull());
+  fireEvent.click(button("Switch account"));
+  fireEvent.click(button(/^SA Sam Admin$/));
+  expect(screen.queryByRole("link", { name: "Accounts" })).toBeNull();
+});

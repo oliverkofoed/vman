@@ -31,6 +31,7 @@ type Resources struct {
 	Disk int `json:"diskGiB"`
 }
 type Account struct {
+	Role       string   `json:"role,omitempty"`
 	Suspended  bool     `json:"suspended,omitempty"`
 	MaxCPUMode string   `json:"maxCpuMode,omitempty"`
 	ID         string   `json:"id"`
@@ -151,8 +152,8 @@ func (s *Manager) reset() {
 	s.State = State{
 		Host: "atlas-01", Factor: 2, Reserve: Resources{4, 8, 128},
 		Accounts: []Account{
-			{false, dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
-			{false, reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
+			{"", false, dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
+			{"", false, reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
 		},
 		Images: []Image{
 			{"debian-stable", "Debian 13", "Debian", "13.2", "438 MB", true, "", "Catalog", []string{"13.1"}},
@@ -376,12 +377,12 @@ func (s *Manager) applyAction(q Action) (any, error) {
 	if a.Suspended {
 		return nil, errors.New("account suspended")
 	}
-	admin := s.live == nil && q.Actor == owner || s.live != nil && q.Actor == liveOwner
+	admin := s.isAdmin(q.Actor)
 	can := func(id string) bool { return admin || id == a.ID }
 	switch q.Op {
 	case "startup":
 		if !admin || q.Enabled == nil {
-			return nil, errors.New("only the server owner can change startup")
+			return nil, errors.New("only server admins can change startup")
 		}
 		if s.live == nil {
 			s.Startup = &startupStatus{Enabled: *q.Enabled}
@@ -594,6 +595,9 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			return nil, missing
 		}
 		p := q.Person
+		if p.Role != "" && p.Role != "member" && p.Role != "admin" {
+			return nil, errors.New("choose member or admin")
+		}
 		if p.Name == "" || !strings.Contains(p.Email, "@") {
 			return nil, errors.New("Enter a name and email")
 		}
@@ -603,6 +607,7 @@ func (s *Manager) applyAction(q Action) (any, error) {
 				return nil, errors.New("Email already invited")
 			}
 		}
+		hadAdmin := false
 		if p.ID == "" {
 			p.ID = makeID()
 			list = append(list, p)
@@ -610,6 +615,13 @@ func (s *Manager) applyAction(q Action) (any, error) {
 			i := slices.IndexFunc(list, func(x Account) bool { return x.ID == p.ID })
 			if i < 0 {
 				return nil, missing
+			}
+			hadAdmin = list[i].Role == "admin"
+			if p.Role != "" {
+				if s.isOwner(p.ID) || p.ID == q.Actor && p.Role != "admin" {
+					return nil, errors.New("you cannot change this account's role")
+				}
+				list[i].Role = p.Role
 			}
 			list[i].Name = p.Name
 			list[i].Email = p.Email
@@ -622,6 +634,11 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		}
 		s.Accounts = list
 		s.record("Account saved", p.Name, p.ID, "")
+		if p.Role == "admin" && !hadAdmin {
+			s.record("Granted server admin", p.Email, q.Actor, "")
+		} else if p.Role == "member" && hadAdmin {
+			s.record("Revoked server admin", p.Email, q.Actor, "")
+		}
 	case "host":
 		if !admin || !hostname.MatchString(q.Name) || q.Factor < 1 || q.Factor > 4 {
 			return nil, errors.New("Invalid server configuration")
