@@ -4,23 +4,47 @@ VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable e
 
 This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before inviting users. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
 
+## Install from a Git checkout
+
+On a trusted Linux x86-64 server, use a root-owned checkout on an executable filesystem. For the default dashboard, join the server to Tailscale, enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) and allow access to TCP 8443 from your personal device.
+
+```sh
+sudo git clone https://github.com/oliverkofoed/vman.git /vman
+sudo /vman/install.sh
+```
+
+Enter your personal Tailscale login email at the prompt. The installer downloads pinned build tools into the checkout, runs the test suite, builds the binary and prepares Debian and Ubuntu images. It starts the dashboard in the foreground. Open the full HTTPS name it prints. The Tailscale daemon supplies the dashboard certificate, so this mode needs no `certs/` directory or login code. Connect guest tailnets separately in Settings.
+
+The checkout is the installation directory. The binary is `/vman/vman`, VM data lives under `/vman/machines/` and temporary build files live in `/vman/.build/`. [readme.txt](readme.txt) is the quick guide on the server. An alternative absolute checkout path works too. Keep this tree under trusted administration and build from reviewed source. **Never run `git clean -fdx` here or delete the checkout to reinstall.** Git ignores the data directory, and destructive cleanup can erase every guest.
+
+Use Debian 13 or Ubuntu 24.04 with Git, Bash, curl, GNU tar, xz, gzip, util-linux and standard coreutils. Running guests needs KVM, TAP and iproute2. Creating a missing catalog also needs Python 3.11+, dpkg, wget, gpgv, e2fsprogs, chroot and mount namespaces. The installer checks prerequisites and leaves system packages and services alone. Allow several GiB for the build in addition to guest storage.
+
+| Command from `/vman` as root | Result |
+| --- | --- |
+| `./install.sh --owner you@example.com --port 9443` | Install and start with an explicit login and port. |
+| `./install.sh --no-start` | Build and prepare a missing catalog without starting a server. Useful for other dashboard modes. |
+| `./run.sh` | Start manually with the saved owner. Repeat custom launch flags as needed. |
+| `./build.sh` | Test and atomically replace the binary, preserving the existing catalog, VM data and running processes. |
+
+For a source update, review `git status`, pull with `git pull --ff-only` and run `./build.sh`. Restart only the controller for dashboard updates. See [Restarts and host startup](#restarts-and-host-startup) for runtime upgrades and systemd. Enabling startup in Settings takes effect at the next boot.
+
 ## Start the installed Linux build
 
-The server needs KVM, a working TAP device, iproute2 and root privileges for the jailer and network namespaces. Choose direct HTTPS, SSH forwarding or host Tailscale for dashboard access. Guest enrollment uses the OAuth credentials of the VMAN account in every mode. The machine directory must be private, writable and on an executable filesystem. VMAN uses `/data/machines` by default. Keep the executable, parent directories and data under trusted administration.
+The server needs KVM, a working TAP device, iproute2 and root privileges for the jailer and network namespaces. Choose direct HTTPS, SSH forwarding or host Tailscale for dashboard access. Guest enrollment uses the OAuth credentials of the VMAN account in every mode. The machine directory must be private, writable and on an executable filesystem. The checkout installer sets the default to `<checkout>/machines`. The examples below assume a checkout at `/vman` prepared with `sudo /vman/install.sh --no-start`. A standalone Go build defaults to `/data/machines`. Keep the executable, parent directories and data under trusted administration.
 
 ### Direct HTTPS dashboard
 
 For a private server with a reachable IP address and an existing certificate, VMAN can serve HTTPS directly without any host Tailscale API or SSH forward. Use a DNS name that resolves to the selected interface. For a fresh install, run the following as root with your own host, address, certificate paths and owner login.
 
 ```sh
-cd /data/vman
+cd /vman
 umask 077
 mkdir -p logins
 openssl rand -hex 32 > logins/admin@localhost.code
-./vman serve --dir /data/machines --owner admin@localhost \
+./vman serve --dir /vman/machines --owner admin@localhost \
   --https-host vman.example.com --https-ip 192.0.2.10 --port 9443 \
-  --cert /data/vman/fullchain.pem --key /data/vman/key.pem \
-  --login-dir /data/vman/logins
+  --cert /vman/fullchain.pem --key /vman/key.pem \
+  --login-dir /vman/logins
 ```
 
 Sign in with the contents of the code file. Keep this reusable credential private. Each invited VMAN account needs its own 32-byte random code in a mode-0600 file named `<login>.code`. Replacing or removing a code invalidates its active dashboard sessions. The browser keeps a session token in tab storage for up to 12 hours. Sign out from the top bar. The VM API requires separate bearer tokens.
@@ -32,15 +56,15 @@ VMAN reads the configured certificate and key at TLS handshakes. The certificate
 This mode works without Tailscale installed on the server. Use a root-owned socket directory protected against writes by other users. Start VMAN on the Linux server with a mapping from an existing Linux SSH user to a VMAN login.
 
 ```sh
-cd /data/vman
-sudo ./vman serve --owner admin@localhost --ssh-accounts alice=admin@localhost \
-  --ssh-socket /data/vman/dashboard.sock --port 14321
+cd /vman
+sudo ./vman serve --dir /vman/machines --owner admin@localhost --ssh-accounts alice=admin@localhost \
+  --ssh-socket /vman/dashboard.sock --port 14321
 ```
 
 On your computer, make an outbound SSH connection and keep it open.
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14321:/data/vman/dashboard.sock alice@server
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14321:/vman/dashboard.sock alice@server
 ```
 
 Open [the forwarded dashboard](http://127.0.0.1:14321). The server listens on a Unix socket. It obtains the connecting Linux UID from the kernel and looks up the configured VMAN account. The port option specifies the expected local browser port. Every process that can use this local forward has that account's dashboard privileges. Keep the port on loopback and use it on a trusted computer. Close the SSH connection to end local access. Guest uptime is independent of the forward.
@@ -49,12 +73,12 @@ For another user, create their VMAN account and include their separate Linux use
 
 ### Tailscale HTTPS dashboard
 
-This alternative requires a running Tailscale daemon on the server.
+The installer defaults to this mode. It requires a running Tailscale daemon on the server.
 
 ```sh
-cd /data/vman
+cd /vman
 sudo ./vman doctor
-sudo ./vman serve --owner 'you@example.com'
+sudo ./vman serve --dir /vman/machines --owner 'you@example.com'
 ```
 
 Set the first owner to the exact login shown by Tailscale for your personal device. On later starts use `sudo ./vman serve`. The owner is persisted. Specify `--dir /absolute/path` to choose another private directory. Use a distinct directory for each instance.
@@ -72,7 +96,7 @@ The same binary runs two processes. `vman serve` runs the controller, dashboard,
 - **Automatic startup** — On a systemd host the server owner can enable **Settings → Server settings → Start VMAN on boot**. This installs `vman.service` and `vman-runtime.service` under `/etc/systemd/system`, enables the controller for the next boot and reloads systemd. The controller starts the runtime as a dependency. Turning the checkbox off removes the boot link and leaves both services running. The initial setting is off. VMAN captures the current executable path, working directory and dashboard options. Use permanent, root-controlled paths. If launch options change, turn the setting off and on from the new launch.
 - **Upgrades** — With systemd managing VMAN, replace the binary atomically and run `sudo systemctl restart vman.service`. Restarting `vman-runtime.service` interrupts guests, so schedule runtime upgrades for maintenance. On manual installations, keep the runtime process alive across controller restarts. Stop guests before replacing a version that predates the separate runtime or rolling back to one.
 
-The runtime and controller both require access to the same machine directory. To supervise them separately, launch `vman runtime --dir /data/machines` first, then add `--external-runtime` to the usual `vman serve` command. In that mode guest recovery proceeds while the dashboard waits for its IP address or TLS certificate.
+The runtime and controller both require access to the same machine directory. To supervise them separately, launch `vman runtime --dir /vman/machines` first, then add `--external-runtime` to the usual `vman serve` command. In that mode guest recovery proceeds while the dashboard waits for its IP address or TLS certificate.
 
 ## Configure an account
 

@@ -261,13 +261,16 @@ test("agent history shows revoked credentials and supports named tokens", async 
   await show("agents");
   await screen.findByText("Default agent");
   const create = async (name) => {
-    fireEvent.click(await screen.findByRole("button", { name: "New token" }));
-    const form = within(screen.getByRole("dialog"));
+    // The token table can render before the initial credential request finishes.
+    await waitFor(() => expect(button("New token").disabled).toBe(false));
+    fireEvent.click(button("New token"));
+    const form = within(await screen.findByRole("dialog"));
     fireEvent.change(form.getByLabelText("Token name"), {
       target: { value: name },
     });
     fireEvent.click(form.getByRole("button", { name: "Create token" }));
     await screen.findByText(name);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   };
   await create("Runner A");
   const firstText = document.querySelector(".instructions pre").textContent;

@@ -7,13 +7,15 @@ test "${dest:0:1}" = / && test "$dest" != /
 test "$(id -u)" = 0
 test "$(uname -m)" = x86_64
 mkdir -p -m700 "$dest"
-export HOME=$PWD/.build TMPDIR=$PWD/.build
-export GOCACHE=$PWD/.build/cache/go GOMODCACHE=$PWD/.build/go/pkg/mod
+build=$PWD/.build
+export HOME="$build/home" TMPDIR="$build/tmp"
+mkdir -p "$HOME" "$TMPDIR"
+export GOCACHE=$build/cache/go GOMODCACHE=$build/go/pkg/mod
 export GOTOOLCHAIN=local GOENV=off CGO_ENABLED=0
-go build -trimpath -buildvcs=false -o .build/guest ./cmd/guest
-stage=$(mktemp -d "$PWD/.build/catalog.XXXXXXXX")
-install .build/guest "$stage/guest"
-ln -s "$PWD/.build/artifacts" "$stage/artifacts"
+go build -trimpath -buildvcs=false -o "$build/guest" ./cmd/guest
+stage=$(mktemp -d "$build/catalog.XXXXXXXX")
+install "$build/guest" "$stage/guest"
+ln -s "$build/artifacts" "$stage/artifacts"
 for suite in trixie noble; do
  bash scripts/image.sh "$stage" "$suite"
 done

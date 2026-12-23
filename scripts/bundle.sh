@@ -6,7 +6,7 @@ dest=$PWD/static/runtime
 cd .build/artifacts
 get(){
  if [ ! -f "$1" ] || ! (echo "$2  $1" | sha256sum --status -c -); then
-  curl -fsSL --retry 3 "$3" -o "$1"
+  curl -q -fsSL --retry 3 "$3" -o "$1"
   echo "$2  $1" | sha256sum -c -
  fi
 }

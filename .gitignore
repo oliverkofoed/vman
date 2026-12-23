@@ -1,7 +1,16 @@
 node_modules/
 static/dist/
-vman
+/vman
 .DS_Store
 
 .build/
 static/runtime/
+
+# Private files when the checkout is also the installation directory.
+/machines/
+/certs/
+/logins/
+/*.log
+/*.sock
+/*.key
+/*.pem

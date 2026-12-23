@@ -7,9 +7,9 @@ export HOME="$PWD" TMPDIR="$PWD" PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/bin
 test "$(id -u)" = 0 && test "$PWD" != /
 suite=${2:?trixie or noble}
 case "$suite" in
-trixie) repo=https://deb.debian.org/debian; keys=/usr/share/keyrings/debian-archive-keyring.gpg;;
+trixie) repo=https://deb.debian.org/debian; keys=${VMAN_DEBIAN_KEYS:-/usr/share/keyrings/debian-archive-keyring.gpg};;
 noble) repo=https://archive.ubuntu.com/ubuntu; keys="$PWD/ubuntu.gpg"
-curl -fsSL "$repo/project/ubuntu-archive-keyring.gpg" -o "$keys"
+curl -q -fsSL --retry 3 "$repo/project/ubuntu-archive-keyring.gpg" -o "$keys"
 echo "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31  $keys"|sha256sum -c -;;
 *) exit 2;;
 esac

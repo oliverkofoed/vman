@@ -113,6 +113,9 @@ func self() (string, string, error) {
 	host := strings.TrimSuffix(status.Self.DNSName, ".")
 	for _, a := range status.Self.TailscaleIPs {
 		if ip, e := netip.ParseAddr(a); e == nil && netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && domain(host) {
+			if !slices.Contains(status.CertDomains, host) {
+				return "", "", fmt.Errorf("Tailscale HTTPS is unavailable for %s. Enable HTTPS certificates in the tailnet DNS settings", host)
+			}
 			return host, a, nil
 		}
 	}
