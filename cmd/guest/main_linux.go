@@ -162,7 +162,7 @@ func main() {
 	}()
 	srv := http.Server{Addr: "192.0.2.2:9988", ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+c.Secret {
-			http.Error(w, "denied", 403)
+			http.Error(w, "denied", http.StatusForbidden)
 			return
 		}
 		if r.Method == "POST" && r.URL.Path == "/stop" {
@@ -174,7 +174,7 @@ func main() {
 		case "/keys":
 			var keys []string
 			if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&keys) != nil || installKeys(keys) != nil {
-				http.Error(w, "key update failed", 400)
+				http.Error(w, "key update failed", http.StatusBadRequest)
 				return
 			}
 			fmt.Fprint(w, seed.Revision(keys))
