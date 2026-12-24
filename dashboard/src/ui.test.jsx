@@ -10,7 +10,7 @@ import {
   fireEvent,
 } from "@testing-library/react";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
+import { existsSync, mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "./main";
@@ -21,7 +21,7 @@ let server, base;
 beforeAll(async () => {
   execFileSync("go", ["build", "-o", binary, "."]);
   server = spawn(binary, ["preview"], {
-    env: { ...process.env, VMAN_PORT: "0" },
+    env: { ...process.env, VMAN_PORT: "0", VMAN_MACHINES_DIR: "" },
   });
   base = await new Promise((resolve, reject) => {
     server.stderr.on("data", (d) => {
@@ -51,6 +51,31 @@ async function show(hash) {
   render(<App />);
   await screen.findByRole("heading", { level: 1 });
 }
+// A source-only test run can precede the first dashboard build.
+test.runIf(existsSync("static/dist/index.html"))(
+  "preview serves the embedded dashboard and its assets",
+  async () => {
+    const page = await request(base + "/");
+    expect(page.status).toBe(200);
+    const html = new DOMParser().parseFromString(
+      await page.text(),
+      "text/html",
+    );
+    for (const [selector, attr, type] of [
+      ["script[type=module]", "src", "javascript"],
+      ["link[rel=stylesheet]", "href", "text/css"],
+      ["link[rel=icon]", "href", "image/svg+xml"],
+    ]) {
+      const path = html.querySelector(selector).getAttribute(attr);
+      expect(path).toMatch(/^\//);
+      const asset = await request(base + path);
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toContain(type);
+      expect((await asset.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    }
+  },
+);
+
 test("overview renders four stacked timelines with a consistent color per VM", async () => {
   await show("overview");
   const panel = screen.getByRole("region", { name: "VM resource history" });

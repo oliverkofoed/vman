@@ -72,11 +72,9 @@ func TestTenantProxy(t *testing.T) {
 	get("/api", 503, "")
 }
 
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (rt roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }
 func TestLiveImages(t *testing.T) {
 	s := testManager(t)
+	s.Reserve.Disk = 0 // This small upload should also work on limited CI filesystems.
 	data := make([]byte, 4096)
 	data[1080] = 0x53
 	data[1081] = 0xef

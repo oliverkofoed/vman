@@ -17,6 +17,7 @@ fi
 node_modules/.bin/prettier --check dashboard/src dashboard/index.html vite.config.js package.json
 go mod tidy -diff
 npm run build
+test -s static/dist/index.html
 npm test
 go vet ./...
 

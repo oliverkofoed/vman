@@ -21,6 +21,10 @@ func (m *reportingGuest) Done() <-chan struct{}        { return nil }
 func (m *reportingGuest) Stop() error                  { return nil }
 func (m *reportingGuest) Report() (seed.Report, error) { return m.report, nil }
 
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (rt roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }
+
 func TestTailnetNames(t *testing.T) {
 	for _, tc := range []struct {
 		scenario, want string
