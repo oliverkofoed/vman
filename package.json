@@ -6,7 +6,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "start": "npm run build && go run . preview",
-    "test": "go test ./... && vitest run"
+    "test": "go test ./... && vitest run",
+    "check": "bash scripts/check.sh"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

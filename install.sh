@@ -11,7 +11,7 @@ Run as root from a trusted Git checkout in /vman.
   ./install.sh --check [--port PORT]
   ./install.sh [--owner LOGIN] [--port PORT]
   ./install.sh --no-start
-  ./install.sh --build-only
+  ./install.sh --build-only [--machines-dir DIR]
 
 Default: build, prepare a missing Debian/Ubuntu catalog and start the Tailscale
 dashboard in the foreground on port 8443. The first launch needs your personal
@@ -21,21 +21,25 @@ Tailscale login. Enable HTTPS in the tailnet first. No systemd changes.
 --no-start     Prepare the installation without starting the dashboard.
 --build-only   Rebuild the executable without touching the
                catalog or restarting processes.
+--machines-dir Set the compiled default for an existing private directory
+               outside the checkout. Only valid with --build-only.
 The checkout itself is the installation directory. Data goes in machines/.
 HELP
 }
 mode=start
 check_only=false
 owner=
+custom_machines=
 port=8443
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --check) check_only=true; shift ;;
-        --owner|--port)
+        --owner|--port|--machines-dir)
             [[ $# -ge 2 && -n "$2" ]] || die "Missing value for $1"
             case "$1" in
                 --owner) owner=$2 ;;
+                --machines-dir) custom_machines=$2 ;;
                 --port) port=$2 ;;
             esac
             shift 2 ;;
@@ -47,6 +51,13 @@ while (($#)); do
 done
 [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || die "Invalid HTTPS port"
 if [[ -n $owner && ! $owner =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]]; then die "Invalid owner login"; fi
+if [[ -n $custom_machines ]]; then
+    [[ $mode == build-only ]] || die "--machines-dir requires --build-only"
+    [[ $custom_machines =~ ^/[a-zA-Z0-9_./-]+$ && $custom_machines != / ]] ||
+        die "Use a simple absolute machine directory path"
+    [[ -d $custom_machines && $(cd -P -- "$custom_machines" && pwd) == "$custom_machines" ]] ||
+        die "The machine directory must exist and must not traverse symlinks"
+fi
 [[ $(uname -sm) == 'Linux x86_64' ]] || die "Requires Linux x86-64"
 (( EUID == 0 )) || die "Run as root"
 cd -P -- "$(dirname -- "$0")"
@@ -54,7 +65,10 @@ root=$PWD
 [[ $root =~ ^/[a-zA-Z0-9_./-]+$ && $root != / ]] || die "Use a simple absolute checkout path"
 [[ -f go.mod && -x run.sh && -f scripts/toolchain.sh ]] || die "Incomplete VMAN checkout"
 build="$root/.build"
-machines="$root/machines"
+machines=${custom_machines:-"$root/machines"}
+if [[ $machines != "$root/machines" && ( $machines == "$root" || $machines == "$root/"* ) ]]; then
+    die "Use machines/ or a separate directory outside the checkout"
+fi
 catalog="$machines/catalog"
 
 # The executable and launch helpers run as root. Never follow a redirected
@@ -132,7 +146,7 @@ mkdir -p "$build"
 exec 9>"$build/install.lock"
 flock -n 9 || die "Another VMAN build is running"
 source scripts/toolchain.sh
-echo "Building VMAN in $PWD"
+echo "Building VMAN in $PWD with default storage at $machines"
 npm ci --ignore-scripts
 npm run build
 npm test
