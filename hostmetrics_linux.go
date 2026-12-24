@@ -15,8 +15,9 @@ import (
 const gib = 1 << 30
 
 type hostProbe struct {
-	total, busy uint64
-	guests      map[string]processSample
+	total, busy  uint64
+	diskCapacity int
+	guests       map[string]processSample
 }
 
 type processSample struct {
@@ -144,7 +145,9 @@ func (p *hostProbe) read(dir string, ids []string) [3]hostPoint {
 	ram, _ := os.ReadFile("/proc/meminfo")
 	result[1].Total, result[1].Capacity = memoryUsage(string(ram))
 	var fs unix.Statfs_t
+	p.diskCapacity = 0
 	if unix.Statfs(dir, &fs) == nil {
+		p.diskCapacity = int(fs.Bavail * uint64(fs.Bsize) >> 30)
 		result[2].Capacity = float64(fs.Blocks) * float64(fs.Bsize) / gib
 		result[2].Total = float64(fs.Blocks-fs.Bfree) * float64(fs.Bsize) / gib
 	}
@@ -171,11 +174,13 @@ func (p *hostProbe) read(dir string, ids []string) [3]hostPoint {
 		var disk unix.Stat_t
 		if unix.Stat(fmt.Sprintf("%s/disks/%s.ext4", dir, id), &disk) == nil {
 			disks[id] = float64(disk.Blocks) * 512 / gib
+			p.diskCapacity += int(disk.Blocks >> 21)
 		}
 	}
 	for i, parts := range []map[string]float64{cpu, memory, disks} {
 		result[i].Parts, _ = json.Marshal(parts)
 	}
+	p.diskCapacity = min(p.diskCapacity, int(result[2].Capacity))
 	p.total, p.busy, p.guests = total, busy, current
 	return result
 }

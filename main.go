@@ -115,18 +115,19 @@ type Token struct {
 	Created int64  `json:"created"`
 }
 type State struct {
-	Archive  []Archived     `json:"archive,omitempty"`
-	Startup  *startupStatus `json:"startup,omitempty"`
-	Agents   []Grant        `json:"agents"`
-	Host     string         `json:"host"`
-	Factor   int            `json:"factor"`
-	Reserve  Resources      `json:"reserve"`
-	Accounts []Account      `json:"accounts"`
-	VMs      []VM           `json:"vms"`
-	Images   []Image        `json:"images"`
-	Routes   []Route        `json:"routes"`
-	Events   []Event        `json:"events"`
-	Tokens   []Token        `json:"tokens"`
+	DiskLimits DiskLimits     `json:"diskLimits"`
+	Archive    []Archived     `json:"archive,omitempty"`
+	Startup    *startupStatus `json:"startup,omitempty"`
+	Agents     []Grant        `json:"agents"`
+	Host       string         `json:"host"`
+	Factor     int            `json:"factor"`
+	Reserve    Resources      `json:"reserve"`
+	Accounts   []Account      `json:"accounts"`
+	VMs        []VM           `json:"vms"`
+	Images     []Image        `json:"images"`
+	Routes     []Route        `json:"routes"`
+	Events     []Event        `json:"events"`
+	Tokens     []Token        `json:"tokens"`
 }
 type Preview = Manager
 type Manager struct {
@@ -150,7 +151,7 @@ func (s *Manager) reset() {
 	s.credentials = map[string]*access{}
 	s.next = 30
 	s.State = State{
-		Host: "atlas-01", Factor: 2, Reserve: Resources{4, 8, 128},
+		DiskLimits: defaultDiskLimits, Host: "atlas-01", Factor: 2, Reserve: Resources{4, 8, 128},
 		Accounts: []Account{
 			{"", false, dedicatedCPU, owner, "Oliver Kofoed", "oliver@example.com", "oliver.ts.net", []string{"MacBook Pro"}, []string{"atlas.example.com"}, [3]bool{}, Resources{96, 384, 6000}},
 			{"", false, reservedCPU, "alex", "Alex Jensen", "alex@example.com", "alex.ts.net", []string{"Workstation"}, []string{"studio.example.com"}, [3]bool{true, true, true}, Resources{12, 64, 1000}},
@@ -233,11 +234,20 @@ func (s *Manager) expire() error {
 }
 func (r Resources) values() [3]int { return [3]int{r.CPU, r.RAM, r.Disk} }
 func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, factor int) error {
+	return s.checkCapacity(accounts, vms, reserve, factor, true)
+}
+
+// A controller restart, a power change or a compute-only resize must still
+// work if the host now has less free space than the saved disk allocations.
+func (s *Manager) checkCapacity(accounts []Account, vms []VM, reserve Resources, factor int, checkDisk bool) error {
 	hardware := [3]int{64, 512, 8192}
 	if s.live != nil {
 		hardware = s.live.capacity.values()
 	}
 	for i, physical := range hardware {
+		if i == 2 && !checkDisk {
+			continue
+		}
 		label := []string{"vCPU", "GiB RAM", "GiB disk"}[i]
 		host := reserve.values()[i]
 		if host < 0 || host >= physical {
@@ -295,7 +305,8 @@ func (s *Manager) capacity(accounts []Account, vms []VM, reserve Resources, fact
 }
 
 type Action struct {
-	KeyNames   []string `json:"keyNames"`
+	DiskLimits *DiskLimits `json:"diskLimits,omitempty"`
+	KeyNames   []string    `json:"keyNames"`
 	issuer     string
 	source     string
 	DiskPolicy string `json:"diskPolicy"`
@@ -643,8 +654,14 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		if !admin || !hostname.MatchString(q.Name) || q.Factor < 1 || q.Factor > 4 {
 			return nil, errors.New("Invalid server configuration")
 		}
-		if err := s.capacity(s.Accounts, s.VMs, q.Resources, q.Factor); err != nil {
+		if err := s.checkCapacity(s.Accounts, s.VMs, q.Resources, q.Factor, q.Disk != s.Reserve.Disk); err != nil {
 			return nil, err
+		}
+		if q.DiskLimits != nil {
+			if err := q.DiskLimits.validate(); err != nil {
+				return nil, err
+			}
+			s.DiskLimits = *q.DiskLimits
 		}
 		s.Host = q.Name
 		s.Reserve = q.Resources

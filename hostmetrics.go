@@ -83,6 +83,14 @@ func (s *Manager) monitorHost(ctx context.Context) {
 		}
 		s.Unlock()
 		points := probe.read(s.live.dir, ids)
+		// The startup estimate includes free space and allocated VM blocks.
+		// Recover that budget after cleanup without restarting the controller.
+		// Only raise it when no staging operations can distort the sample.
+		s.Lock()
+		if probe.diskCapacity > s.live.capacity.Disk && s.pendingBytes("") == 0 {
+			s.live.capacity.Disk = probe.diskCapacity
+		}
+		s.Unlock()
 		if err := saveHostSample(s.live.db, time.Now().Unix(), points); err != nil {
 			log.Printf("record host usage: %v", err)
 		}

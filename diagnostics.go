@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"runtime/debug"
+	"syscall"
 	"time"
 )
 
@@ -43,23 +45,43 @@ type serverDiagnostics struct {
 	Storage        string       `json:"storage"`
 	Filesystem     string       `json:"filesystem,omitempty"`
 	PendingBytes   int64        `json:"pendingBytes"`
+	CacheBytes     int64        `json:"cacheBytes"`
+	ImportBytes    int64        `json:"importBytes"`
+	SnapshotBytes  int64        `json:"snapshotBytes"`
 	WorkingBytes   *int64       `json:"workingBytes"`
 }
 
 // Only the admin view receives this snapshot. No log files, environment
 // variables, command lines or guest console output are included.
-func (s *Manager) diagnostics(now time.Time, free int64, diskErr error) *serverDiagnostics {
+func (s *Manager) diagnostics(now time.Time, space diskSpace) *serverDiagnostics {
 	l := s.live
 	d := &serverDiagnostics{Controller: processBuild(), Runtime: l.runtimeBuild, Storage: l.dir}
 	if !l.lastHeartbeat.IsZero() {
 		d.LastHeartbeat = l.lastHeartbeat.Unix()
 		d.RuntimeHealthy = now.Sub(l.lastHeartbeat) <= 15*time.Second
 	}
-	if diskErr == nil {
-		remaining := s.uncommittedBytes(free)
-		d.PendingBytes = free - (int64(s.Reserve.Disk) << 30) - remaining
-		available := max(int64(0), remaining)
+	if space.pressure != "unknown" {
+		d.PendingBytes = space.pending
+		available := max(int64(0), space.working)
 		d.WorkingBytes = &available
+	}
+	for _, image := range s.Images {
+		if !image.Cached {
+			continue
+		}
+		f, err := os.Stat(s.imagePath(image.ID))
+		if err != nil {
+			continue
+		}
+		n := f.Sys().(*syscall.Stat_t).Blocks * 512
+		switch image.Source {
+		case "Catalog":
+			d.CacheBytes += n
+		case "VM snapshot":
+			d.SnapshotBytes += n
+		default:
+			d.ImportBytes += n
+		}
 	}
 	d.inspectHost()
 	return d

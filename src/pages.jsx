@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Plus,
   SquareTerminal,
@@ -61,11 +61,12 @@ import Diagnostics from "./Diagnostics";
 import { AgentTokens } from "./agents";
 
 function Create({ options }) {
-  const { open } = useApp();
+  const { open, diskBlocked } = useApp();
   return (
     <Button
       icon={Plus}
       variant="primary"
+      disabled={diskBlocked}
       onClick={() => open("create", options)}
     >
       Create VM
@@ -109,7 +110,7 @@ function Status({ vm }) {
   );
 }
 export function MachineMenu({ vm }) {
-  const { run, open, actor } = useApp();
+  const { run, open, actor, diskBlocked } = useApp();
   return (
     <Menu label={"Actions for " + vm.name} trigger={<Ellipsis size={18} />}>
       <Item icon={ArrowUpRight} onClick={() => (location.hash = "vm/" + vm.id)}>
@@ -129,6 +130,7 @@ export function MachineMenu({ vm }) {
           </Item>
           {vm.account === actor.id && (!vm.phase || vm.guestVersion >= 2) && (
             <Item
+              disabled={diskBlocked}
               icon={CopyPlus}
               onClick={() => open("create", { source: vm })}
             >
@@ -154,7 +156,11 @@ export function MachineMenu({ vm }) {
       {actor.id === vm.account && (
         <>
           {(!vm.phase || vm.phase === "stopped") && (
-            <Item icon={Camera} onClick={() => open("add-image", { vm })}>
+            <Item
+              disabled={diskBlocked}
+              icon={Camera}
+              onClick={() => open("add-image", { vm })}
+            >
               Create image
             </Item>
           )}
@@ -356,7 +362,8 @@ export function Machines({ id }) {
   );
 }
 export function Machine({ id }) {
-  const { data, vms, accountById, run, now, actor, open } = useApp();
+  const { data, vms, accountById, run, now, actor, open, diskBlocked } =
+    useApp();
   const vm = vms.find((v) => v.id === id);
   if (!vm)
     return (
@@ -416,6 +423,7 @@ export function Machine({ id }) {
               {actor.id === vm.account &&
                 (!vm.phase || vm.guestVersion >= 2) && (
                   <Button
+                    disabled={diskBlocked}
                     icon={CopyPlus}
                     onClick={() => open("create", { source: vm })}
                   >
@@ -592,7 +600,7 @@ export function Machine({ id }) {
   );
 }
 export function Images() {
-  const { images, admin, actor, open, run } = useApp();
+  const { images, admin, actor, open, run, diskBlocked } = useApp();
   const [tab, setTab] = useState("All images"),
     [q, set] = useState("");
   const list = images.filter(
@@ -610,7 +618,12 @@ export function Images() {
       title="Images"
       subtitle="Download a base image or create a reusable VM template."
       actions={
-        <Button icon={Plus} variant="primary" onClick={() => open("add-image")}>
+        <Button
+          disabled={diskBlocked}
+          icon={Plus}
+          variant="primary"
+          onClick={() => open("add-image")}
+        >
           Add image
         </Button>
       }
@@ -655,6 +668,7 @@ export function Images() {
                     {i.source === "Catalog" && (
                       <Item
                         icon={RefreshCw}
+                        disabled={diskBlocked}
                         onClick={() => run("update", { id: i.id })}
                       >
                         Update image
@@ -681,12 +695,17 @@ export function Images() {
               </Menu>
             </div>
             {i.cached ? (
-              <Button icon={Plus} onClick={() => open("create", { image: i })}>
+              <Button
+                disabled={diskBlocked}
+                icon={Plus}
+                onClick={() => open("create", { image: i })}
+              >
                 Create VM
               </Button>
             ) : (
               <Button
                 icon={Download}
+                disabled={diskBlocked}
                 onClick={() => run("cache", { id: i.id })}
               >
                 Download
@@ -1153,7 +1172,13 @@ export function Tokens() {
     </Page>
   );
 }
-export function Settings() {
+export function Settings({ id }) {
+  useEffect(() => {
+    if (id === "storage")
+      document
+        .querySelector(".diagnostics")
+        ?.scrollIntoView?.({ block: "center" });
+  }, [id]);
   const { admin, actor, open, data, run } = useApp();
   const [savingStartup, setSavingStartup] = useState(false);
   return (

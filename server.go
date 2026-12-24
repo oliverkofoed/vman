@@ -187,7 +187,8 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 		return errors.New("serve requires root for jailer and private networks")
 	}
 	syscall.Umask(0077)
-	if cap.Disk < 4 || cap.RAM < 1 {
+	_, storeErr := os.Stat(dir + "/vman.db")
+	if cap.RAM < 1 || (cap.Disk < 4 && storeErr != nil) {
 		return errors.New("insufficient machine capacity")
 	}
 	if external {
@@ -232,7 +233,7 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 	if err := s.restorePins(); err != nil {
 		return err
 	}
-	if err := s.capacity(s.Accounts, s.VMs, s.Reserve, s.Factor); err != nil {
+	if err := s.checkCapacity(s.Accounts, s.VMs, s.Reserve, s.Factor, false); err != nil {
 		return fmt.Errorf("saved allocations exceed host capacity: %w", err)
 	}
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
@@ -384,7 +385,8 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 			size = 8 << 30
 		}
 		s.Lock()
-		spaceErr := s.checkSpace(size)
+		headroom := s.diskFloor()
+		spaceErr := s.checkSpace(size, "")
 		if spaceErr == nil {
 			s.live.transfers += size
 		}
@@ -402,9 +404,13 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 			return
 		}
 		defer os.Remove(f.Name())
-		_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, 8<<30))
+		_, err = io.Copy(&diskWriter{file: f, headroom: headroom}, http.MaxBytesReader(w, r.Body, 8<<30))
 		f.Close()
 		release()
+		if errors.Is(err, errDiskPressure) {
+			reject(w, 422, err.Error())
+			return
+		}
 		if err != nil {
 			reject(w, 400, "Upload failed or exceeds 8 GiB")
 			return

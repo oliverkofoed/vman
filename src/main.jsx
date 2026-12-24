@@ -54,6 +54,7 @@ import {
 import { AgentAccess } from "./agents";
 import { Bot } from "lucide-react";
 import Dialogs from "./dialogs";
+import { DiskAlert } from "./Diagnostics";
 import "./style.css";
 
 const nav = [
@@ -540,6 +541,7 @@ export function App() {
   }
   const ctx = {
     data,
+    diskBlocked: ["critical", "unknown"].includes(data.diskPressure),
     actor,
     admin,
     accountById,
@@ -584,6 +586,7 @@ export function App() {
                 VM launch unavailable · {data.unavailable}
               </div>
             )}
+            <DiskAlert settings={name === "settings"} />
             <Page id={id} />
           </main>
         </div>

@@ -84,7 +84,7 @@ func publicDownload(raw string) (io.ReadCloser, error) {
 	}
 	return res.Body, nil
 }
-func materialize(path string, src io.Reader, sha string, limit int64) (int64, error) {
+func materialize(path string, src io.Reader, sha string, limit, headroom int64) (int64, error) {
 	f, e := os.CreateTemp(filepath.Dir(path), ".incoming-")
 	if e != nil {
 		return 0, e
@@ -103,7 +103,7 @@ func materialize(path string, src io.Reader, sha string, limit int64) (int64, er
 		data = z
 	}
 	h := sha256.New()
-	n, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(data, limit+1))
+	n, e := io.Copy(io.MultiWriter(&diskWriter{file: f, headroom: headroom}, h), io.LimitReader(data, limit+1))
 	if e != nil {
 		return 0, e
 	}
@@ -123,9 +123,12 @@ func materialize(path string, src io.Reader, sha string, limit int64) (int64, er
 	if e = f.Close(); e != nil {
 		return 0, e
 	}
+	if e = checkHeadroom(filepath.Dir(path), headroom); e != nil {
+		return 0, e
+	}
 	return n, os.Rename(f.Name(), path)
 }
-func (s *Manager) download(a asset) (int64, error) {
+func (s *Manager) download(a asset, headroom int64) (int64, error) {
 	var r io.ReadCloser
 	var err error
 	if filepath.Base(a.URL) == a.URL && a.URL != "." && a.URL != ".." {
@@ -137,7 +140,7 @@ func (s *Manager) download(a asset) (int64, error) {
 		return 0, err
 	}
 	defer r.Close()
-	return materialize(s.imagePath(a.ID), r, a.SHA256, a.Bytes)
+	return materialize(s.imagePath(a.ID), r, a.SHA256, a.Bytes, headroom)
 }
 
 // Called under the manager lock. Release it during transfers and share a
@@ -185,15 +188,16 @@ func (s *Manager) cache(id string, update bool) error {
 		s.Lock()
 		return s.cache(id, update)
 	}
-	if err := s.checkSpace(a.Bytes); err != nil {
+	if err := s.checkSpace(a.Bytes, id); err != nil {
 		return err
 	}
 	s.live.transfers += a.Bytes
 	defer func() { s.live.transfers -= a.Bytes }()
 	done := make(chan struct{})
 	s.live.downloads[id] = done
+	headroom := s.diskFloor()
 	s.Unlock()
-	n, err := s.download(a)
+	n, err := s.download(a, headroom)
 	s.Lock()
 	delete(s.live.downloads, id)
 	close(done)
@@ -286,7 +290,7 @@ func (s *Manager) stage(q *Action) error {
 		if v == nil || v.Account != q.Actor || !s.stopped(v) || q.Public {
 			return errors.New("snapshots require a stopped VM and private visibility")
 		}
-		if err := s.checkSpace(int64(v.Disk) << 30); err != nil {
+		if err := s.checkSpace(int64(v.Disk)<<30, ""); err != nil {
 			return err
 		}
 		remaining = int64(v.Disk) << 30
@@ -297,7 +301,7 @@ func (s *Manager) stage(q *Action) error {
 		return errors.New("enter the uncompressed SHA-256")
 	}
 	if q.Op != "snapshot" {
-		free, e := s.workingSpace()
+		free, e := s.allocatableSpace("")
 		if e != nil {
 			return e
 		}
@@ -306,6 +310,7 @@ func (s *Manager) stage(q *Action) error {
 			return errors.New("insufficient free disk for staging")
 		}
 	}
+	headroom := s.diskFloor()
 	s.live.transfers += remaining
 	defer func() { s.live.transfers -= remaining }()
 	s.Unlock()
@@ -326,7 +331,7 @@ func (s *Manager) stage(q *Action) error {
 	if q.Op == "snapshot" {
 		limit = remaining
 	}
-	q.size, err = materialize(q.staged, r, q.SHA, limit)
+	q.size, err = materialize(q.staged, r, q.SHA, limit, headroom)
 	return err
 }
 func (s *Manager) acquireTransfer() bool {
@@ -377,6 +382,13 @@ func makeDisk(src, dest string, size int64, policy string, allowSharing bool, he
 		return "", errors.New("source exceeds target disk")
 	}
 	dir := filepath.Dir(dest)
+	need := size
+	if policy == "thin" {
+		need = st.Size()
+	}
+	if err := checkHeadroom(dir, headroom+need); err != nil {
+		return "", err
+	}
 	f, e := os.CreateTemp(dir, ".disk-")
 	if e != nil {
 		return "", e
@@ -396,7 +408,7 @@ func makeDisk(src, dest string, size int64, policy string, allowSharing bool, he
 	} else if policy == "thin" {
 		if allowSharing && reflink(f, in) {
 			method = "reflink"
-		} else if e = copyDisk(f, in); e != nil {
+		} else if e = copyDisk(&diskWriter{file: f, headroom: headroom}, in); e != nil {
 			return "", e
 		}
 	} else {
@@ -416,8 +428,8 @@ func makeDisk(src, dest string, size int64, policy string, allowSharing bool, he
 		return "", e
 	}
 	defer d.Close()
-	if free, err := freeBytes(dir); err != nil || free < headroom {
-		return "", errors.New("insufficient free disk after host reserve")
+	if err := checkHeadroom(dir, headroom); err != nil {
+		return "", err
 	}
 	if e = os.Rename(f.Name(), dest); e != nil {
 		return "", e

@@ -64,6 +64,12 @@ func TestRuntimeKVM(t *testing.T) {
 	api := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
+	type liveState struct {
+		State
+		DiskPressure string `json:"diskPressure"`
+		Hardware     [3]int `json:"hardware"`
+	}
+	var latest liveState
 	status := func() (v VM, ok bool) {
 		req, _ := http.NewRequest("GET", "http://127.0.0.1:8443/v1/state", nil)
 		req.Header.Set("X-VMAN", "1")
@@ -72,12 +78,12 @@ func TestRuntimeKVM(t *testing.T) {
 			return
 		}
 		defer res.Body.Close()
-		var state State
-		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&state) != nil {
+		latest = liveState{}
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&latest) != nil {
 			return
 		}
-		if len(state.VMs) > 0 {
-			v = state.VMs[0]
+		if len(latest.VMs) > 0 {
+			v = latest.VMs[0]
 		}
 		return v, true
 	}
@@ -175,6 +181,13 @@ func TestRuntimeKVM(t *testing.T) {
 		}
 	}
 	t.Log("verified live host CPU, memory and disk attribution")
+	// Simulate pressure without filling the filesystem. Keep it active
+	// through the controller crash and the cold boot of the provisioned VM.
+	critical := latest.Hardware[2] + 1
+	action(Action{Op: "host", Name: latest.Host, Factor: latest.Factor, Resources: latest.Reserve, DiskLimits: &DiskLimits{Warning: critical + 1, Critical: critical}})
+	if guest, ok := status(); !ok || guest.Phase != "running" || latest.DiskPressure != "critical" {
+		t.Fatal("failed to simulate critical pressure around a running guest")
+	}
 	stop(manager)
 	connect := func() *ssh.Client {
 		// Exercise the runtime during a controller outage. The next controller
@@ -230,7 +243,10 @@ func TestRuntimeKVM(t *testing.T) {
 	if cpuTest {
 		checkPlacement(t, dir, v)
 	}
-	t.Log("same SSH connection and guest boot ID across controller crash and reattach")
+	if latest.DiskPressure != "critical" {
+		t.Fatal("pressure policy lost on controller restart")
+	}
+	t.Log("same SSH connection and guest boot ID across controller crash and reattach under critical disk pressure")
 	stop(manager)
 	sshClient.Close()
 	stop(proc)

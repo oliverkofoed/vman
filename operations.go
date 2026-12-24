@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -148,12 +147,13 @@ func (s *Manager) resize(q Action, admin bool) (VM, error) {
 	}
 	s.trackSize(old)
 	*v = next
-	if err := s.capacity(s.Accounts, s.VMs, s.Reserve, s.Factor); err != nil {
+	if err := s.checkCapacity(s.Accounts, s.VMs, s.Reserve, s.Factor, old.Disk != next.Disk); err != nil {
 		*v = old
 		return VM{}, err
 	}
-	if s.live != nil && (old.Disk != next.Disk || old.DiskPolicy != next.DiskPolicy) {
-		if e := s.checkSpace(int64(next.Disk) << 30); e != nil {
+	convert := old.DiskPolicy != "guaranteed" && next.DiskPolicy == "guaranteed"
+	if s.live != nil && (old.Disk != next.Disk || convert) {
+		if e := s.checkSpace(int64(next.Disk)<<30, ""); e != nil {
 			*v = old
 			return VM{}, e
 		}
@@ -185,7 +185,7 @@ func (s *Manager) resizeDisk(v *VM, p *plan) {
 	policy := v.DiskPolicy
 	disk := s.disk(id)
 	original := p.SizeChange.Inode
-	headroom := int64(s.Reserve.Disk) << 30
+	headroom := s.diskFloor()
 	s.Unlock()
 	// A renamed staging file has a new inode. An interrupted controller can
 	// recognize a completed commit without reserving another copy.
@@ -224,44 +224,6 @@ func (s *Manager) resizeDisk(v *VM, p *plan) {
 	s.checkpoint()
 }
 
-func (s *Manager) workingSpace() (int64, error) {
-	l := s.live
-	free, err := freeBytes(l.dir)
-	if err != nil {
-		return 0, err
-	}
-	return s.uncommittedBytes(free), nil
-}
-
-func (s *Manager) uncommittedBytes(free int64) int64 {
-	l := s.live
-	available := free - (int64(s.Reserve.Disk) << 30) - l.transfers
-	for _, v := range s.VMs {
-		p := l.Plans[v.ID]
-		if p != nil && p.SizeChange != nil {
-			available -= int64(v.Disk) << 30
-		} else if p != nil && !p.Provisioned && v.Phase == "starting" {
-			available -= s.diskCost(v.Disk, v.Image, v.DiskPolicy, p.Source)
-		}
-	}
-	return available
-}
-func (s *Manager) checkSpace(need int64) error {
-	available, err := s.workingSpace()
-	if err != nil {
-		return err
-	}
-	if available < need {
-		return fmt.Errorf("disk operation needs %.1f GiB of working space, %.1f GiB available after reservations", float64(need)/(1<<30), float64(max(available, 0))/(1<<30))
-	}
-	return nil
-}
-func (s *Manager) diskCost(gib int, image, policy, source string) int64 {
-	if policy == "thin" && source == "" {
-		return s.live.Assets[image].Bytes
-	}
-	return int64(gib) << 30
-}
 func (s *Manager) guestExit(v *VM, now int64) {
 	v.LastExit = "Firecracker exited unexpectedly"
 	v.Problem = v.LastExit

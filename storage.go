@@ -61,6 +61,7 @@ func (s *Manager) openInventory(dir string) error {
 		return err
 	}
 	var disk machineSnapshot
+	disk.State.DiskLimits = defaultDiskLimits
 	if err = json.Unmarshal(payload, &disk); err != nil {
 		return err
 	}

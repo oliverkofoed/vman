@@ -411,6 +411,56 @@ test("live state uses authenticated identity and only real controls", async () =
     expect(button("Highlight Other")).toBeTruthy();
     expect(screen.getByText("800 GiB capacity")).toBeTruthy();
     cleanup();
+    state.diskLimits = { warningGiB: 10, criticalGiB: 4 };
+    state.diskPressure = "warning";
+    await show("overview");
+    expect(screen.getByText("Low disk space")).toBeTruthy();
+    expect(button("Create VM").disabled).toBe(false);
+    cleanup();
+    state.diskPressure = "critical";
+    await show("overview");
+    expect(button("Create VM").disabled).toBe(true);
+    expect(
+      screen.getByRole("link", { name: "Review storage" }).getAttribute("href"),
+    ).toBe("#settings/storage");
+    cleanup();
+    state.images = [
+      {
+        id: "base",
+        name: "Base",
+        source: "Catalog",
+        os: "Debian",
+        cached: false,
+      },
+    ];
+    await show("images");
+    expect(button("Add image").disabled).toBe(true);
+    expect(button("Download").disabled).toBe(true);
+    cleanup();
+    state.vms = [
+      {
+        id: "vm-1",
+        account: "owner",
+        name: "builder",
+        diskBytes: 12 * 2 ** 30,
+        diskGiB: 20,
+        vcpus: 1,
+        ramGiB: 1,
+        phase: "stopped",
+        guestVersion: 2,
+        cpuMode: "shared",
+      },
+    ];
+    await show("vm/vm-1");
+    expect(button("Clone").disabled).toBe(true);
+    expect(button("Start").disabled).toBe(false);
+    fireEvent.click(button("Resize"));
+    expect(button("Resize VM").disabled).toBe(false);
+    fireEvent.change(document.querySelector('input[name="diskGiB"]'), {
+      target: { value: "21" },
+    });
+    expect(button("Resize VM").disabled).toBe(true);
+    cleanup();
     state.freeBytes = 56 * 2 ** 30;
     state.diagnostics = {
       controller: { version: "v1.3", revision: "abc123", started: t - 100 },
@@ -432,7 +482,13 @@ test("live state uses authenticated identity and only real controls", async () =
     expect(
       screen.getByText(/3.0 GiB available after reservations/),
     ).toBeTruthy();
-    expect(screen.getByText(/Less than 4 GiB/)).toBeTruthy();
+    expect(screen.getByText("Critical disk pressure")).toBeTruthy();
+    expect(screen.getByText(/Critical at 4 GiB/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /builder 12.0 GiB/ })
+        .getAttribute("href"),
+    ).toBe("#vm/vm-1");
     expect(screen.getByText(/worker-01 · Resize failed/)).toBeTruthy();
     expect(screen.queryByText("Reset demo")).toBeNull();
     fireEvent.click(button("Connect"));
@@ -559,4 +615,24 @@ test("add a server admin and revoke access from Accounts", async () => {
   fireEvent.click(button("Switch account"));
   fireEvent.click(button(/^SA Sam Admin$/));
   expect(screen.queryByRole("link", { name: "Accounts" })).toBeNull();
+});
+
+test("server admins can change disk thresholds from Settings", async () => {
+  await show("settings");
+  fireEvent.click(button("Configure"));
+  expect(screen.getByLabelText("Warning (GiB)").value).toBe("10");
+  expect(screen.getByLabelText("Critical (GiB)").value).toBe("4");
+  fireEvent.change(screen.getByLabelText("Critical (GiB)"), {
+    target: { value: "12" },
+  });
+  fireEvent.click(button("Save changes"));
+  await screen.findByText(/disk warning must exceed/i);
+  fireEvent.change(screen.getByLabelText("Warning (GiB)"), {
+    target: { value: "20" },
+  });
+  fireEvent.click(button("Save changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(button("Configure"));
+  expect(screen.getByLabelText("Warning (GiB)").value).toBe("20");
+  expect(screen.getByLabelText("Critical (GiB)").value).toBe("12");
 });

@@ -127,7 +127,7 @@ func (s *Manager) realAction(q Action) (any, error) {
 		if q.UserData != "" && q.source == "" && l.Assets[q.Image].GuestVersion < 2 {
 			return nil, errors.New("update the catalog image to enable cloud-init")
 		}
-		if err := s.checkSpace(s.diskCost(q.Disk, q.Image, q.DiskPolicy, q.source)); err != nil {
+		if err := s.checkProvision(q.Disk, q.Image, q.DiskPolicy, q.source); err != nil {
 			return nil, err
 		}
 		if q.source == "" && l.Assets[q.Image].Bytes > int64(q.Disk)<<30 {
@@ -209,7 +209,7 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 						return nil, errors.New("clone needs its stopped source")
 					}
 				}
-				if e := s.checkSpace(s.diskCost(v.Disk, v.Image, v.DiskPolicy, p.Source)); e != nil {
+				if e := s.checkProvision(v.Disk, v.Image, v.DiskPolicy, p.Source); e != nil {
 					return nil, e
 				}
 			}
@@ -225,7 +225,7 @@ func (s *Manager) changePower(i int, op string) (any, error) {
 			if err := s.place(&list[i]); err != nil {
 				return nil, err
 			}
-			if e := s.capacity(s.Accounts, list, s.Reserve, s.Factor); e != nil {
+			if e := s.checkCapacity(s.Accounts, list, s.Reserve, s.Factor, false); e != nil {
 				return nil, e
 			}
 			*v = list[i]
@@ -473,7 +473,7 @@ func (s *Manager) step(id string) {
 			}
 			// Sharing blocks with a guaranteed source would break its write guarantee.
 			allowSharing := source == "" || s.find(source).DiskPolicy != "guaranteed"
-			headroom := int64(s.Reserve.Disk) << 30
+			headroom := s.diskFloor()
 			s.Unlock()
 			method, e := makeDisk(src, dest, size, policy, allowSharing, headroom)
 			s.Lock()

@@ -37,15 +37,15 @@ func TestServerDiagnostics(t *testing.T) {
 	s.live.transfers = 2 << 30
 	s.VMs = []VM{{ID: "vm-new", Resources: Resources{Disk: 4}, Runtime: Runtime{Phase: "starting", DiskPolicy: "guaranteed"}}}
 	s.live.Plans["vm-new"] = &plan{}
-	d := s.diagnostics(s.live.lastHeartbeat.Add(16*time.Second), 20<<30, nil)
+	d := s.diagnostics(s.live.lastHeartbeat.Add(16*time.Second), s.diskSpace(20<<30, nil, ""))
 	if d.RuntimeHealthy || *d.WorkingBytes != 8<<30 || d.PendingBytes != 6<<30 {
 		t.Fatalf("stale runtime or bad working space: %+v", d)
 	}
-	d = s.diagnostics(time.Now(), 7<<30, nil)
+	d = s.diagnostics(time.Now(), s.diskSpace(7<<30, nil, ""))
 	if *d.WorkingBytes != 0 || d.PendingBytes != 6<<30 {
 		t.Fatal("overcommitted disk")
 	}
-	if s.diagnostics(time.Now(), 0, errors.New("filesystem unavailable")).WorkingBytes != nil {
+	if s.diagnostics(time.Now(), s.diskSpace(0, errors.New("filesystem unavailable"), "")).WorkingBytes != nil {
 		t.Fatal("invented free space")
 	}
 }

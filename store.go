@@ -104,6 +104,7 @@ func (s *Manager) encode() ([]byte, error) {
 }
 func (s *Manager) restore(b []byte) error {
 	var d snapshot
+	d.State.DiskLimits = defaultDiskLimits
 	if err := json.Unmarshal(b, &d); err != nil {
 		return err
 	}
@@ -243,7 +244,7 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 			host = "vman"
 		}
 		reserve := Resources{capacity.CPU / 16, capacity.RAM / 8, capacity.Disk / 10}
-		s.State = State{Host: host, Factor: 1, Reserve: reserve, VMs: []VM{}, Images: []Image{}, Routes: []Route{}, Events: []Event{}, Agents: []Grant{}, Tokens: []Token{}, Accounts: []Account{{ID: liveOwner, Name: strings.Split(email, "@")[0], Email: email, Keys: []string{}, Domains: []string{}, Resources: Resources{capacity.CPU - reserve.CPU, capacity.RAM - reserve.RAM, capacity.Disk - reserve.Disk}}}}
+		s.State = State{DiskLimits: defaultDiskLimits, Host: host, Factor: 1, Reserve: reserve, VMs: []VM{}, Images: []Image{}, Routes: []Route{}, Events: []Event{}, Agents: []Grant{}, Tokens: []Token{}, Accounts: []Account{{ID: liveOwner, Name: strings.Split(email, "@")[0], Email: email, Keys: []string{}, Domains: []string{}, Resources: Resources{capacity.CPU - reserve.CPU, capacity.RAM - reserve.RAM, capacity.Disk - reserve.Disk}}}}
 	} else {
 		if e != nil {
 			return nil, e
@@ -361,8 +362,9 @@ func (s *Manager) view(id string) any {
 	var host hostHistory
 	var diag *serverDiagnostics
 	free, diskErr := freeBytes(s.live.dir)
+	space := s.diskSpace(free, diskErr, "")
 	if admin {
-		diag = s.diagnostics(time.Now(), free, diskErr)
+		diag = s.diagnostics(time.Now(), space)
 		host = s.live.hostHistory()
 		st.Startup = s.live.startup.status()
 	}
@@ -391,18 +393,19 @@ func (s *Manager) view(id string) any {
 	}
 	return struct {
 		State
-		Actor       string             `json:"actor"`
-		HostHistory hostHistory        `json:"hostHistory,omitempty"`
-		Diagnostics *serverDiagnostics `json:"diagnostics,omitempty"`
-		Admin       bool               `json:"admin"`
-		WholeCores  int                `json:"wholeCores"`
-		Hardware    [3]int             `json:"hardware"`
-		History     any                `json:"history"`
-		Health      any                `json:"health"`
-		Address     string             `json:"address"`
-		Unavailable string             `json:"unavailable"`
-		FreeBytes   int64              `json:"freeBytes"`
-	}{st, id, host, diag, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
+		Actor        string             `json:"actor"`
+		HostHistory  hostHistory        `json:"hostHistory,omitempty"`
+		Diagnostics  *serverDiagnostics `json:"diagnostics,omitempty"`
+		Admin        bool               `json:"admin"`
+		WholeCores   int                `json:"wholeCores"`
+		Hardware     [3]int             `json:"hardware"`
+		History      any                `json:"history"`
+		Health       any                `json:"health"`
+		Address      string             `json:"address"`
+		Unavailable  string             `json:"unavailable"`
+		DiskPressure string             `json:"diskPressure"`
+		FreeBytes    int64              `json:"freeBytes"`
+	}{st, id, host, diag, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, space.pressure, free}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

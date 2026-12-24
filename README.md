@@ -119,7 +119,17 @@ SSH keys, web terminals, private images, guest tailnet credentials and API token
 
 Admins can open **Settings → Server diagnostics** to see the running controller and VM runtime builds, uptime, runtime heartbeat, host kernel, storage and recent VM failures. The installer uses a Git release description or a short commit ID for the build. After a controller upgrade the runtime can still be on an older revision. Older runtimes may omit build details. Schedule downtime before restarting the runtime.
 
-VMAN checks the runtime every five seconds and flags replies older than 15 seconds. The disk readout subtracts the host reserve and pending operations from actual free space. Below 4 GiB it warns that even the smallest new guaranteed disk may not fit. Account quotas and the working space needed for each operation still apply. The last five failure and recovery events from the past day appear in the panel.
+VMAN checks the runtime every five seconds and flags replies older than 15 seconds. The panel lists the last five failure and recovery events from the past day. It also shows storage used by VM disks, the catalog cache, imported images and snapshots. The five largest VM disks link to their machine pages. Shared blocks may count more than once.
+
+### Disk pressure protection
+
+Admins can change both thresholds under **Settings → Server settings → Configure**. VMAN subtracts the host reserve and pending disk operations from free space on the machine filesystem.
+
+- Below **10 GiB**, everyone sees a warning. Smaller operations can still proceed.
+- At **4 GiB** or less, or if VMAN cannot measure free space, it pauses new disk allocations. The dashboard and API also reject work that would leave less than this safety margin. Checks include new VMs, clones, disk growth, conversion to guaranteed storage, snapshots, uploads and image downloads. A missing catalog image needs space alongside the new VM disk.
+- VMAN checks each request and resumes admission as space becomes available. The dashboard refreshes every five seconds. Use **Images → Remove from cache** to free cached catalog files or remove unwanted data manually.
+
+Pressure alone never stops a VM or deletes data. You can start provisioned VMs, adjust CPU and RAM on stopped VMs, and stop or delete VMs. The margin limits VMAN allocations. Existing thin disks and other host programs can still consume free space. Keep enough space for the controller, database and running guests.
 
 ## Reading the overview
 

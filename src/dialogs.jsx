@@ -81,7 +81,7 @@ function Form({ children, submit, label, danger, disabled }) {
     [busy, setBusy] = useState(false);
   async function save(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     setError("");
     setBusy(true);
     try {
@@ -131,7 +131,10 @@ function Sizing({ initial, minimum = 4, host = false, policy, set }) {
             max={
               policy
                 ? (data.hardware || hardware)[i] * 4
-                : (data.hardware || hardware)[i]
+                : Math.max(
+                    host ? initial[k] : i === 2 ? minimum : 1,
+                    (data.hardware || hardware)[i],
+                  )
             }
             defaultValue={initial[k]}
           />
@@ -215,7 +218,7 @@ function DiskOptions({ policy, set, locked, amount, copy }) {
   );
 }
 function Resize({ vm }) {
-  const { accountById, run, vms } = useApp(),
+  const { accountById, run, vms, diskBlocked } = useApp(),
     a = accountById(vm.account);
   const [mode, setMode] = useState(vm.cpuMode || "shared"),
     [policy, setPolicy] = useState(vm.diskPolicy || "thin"),
@@ -230,7 +233,12 @@ function Resize({ vm }) {
   return (
     <Form
       label="Resize VM"
-      disabled={disk < vm.diskGiB || disk > vm.diskGiB + remaining}
+      disabled={
+        disk < vm.diskGiB ||
+        disk > vm.diskGiB + remaining ||
+        (diskBlocked &&
+          (disk !== vm.diskGiB || policy !== (vm.diskPolicy || "thin")))
+      }
       submit={(f) =>
         run(
           "resize",
@@ -251,8 +259,11 @@ function Resize({ vm }) {
         <Sizing initial={vm} minimum={vm.diskGiB} />
       </div>
       <small>
-        Disk can only grow. {remaining + vm.diskGiB - disk} GiB quota left after
-        resizing. CPU and RAM are checked again at start.
+        {diskBlocked
+          ? "Disk changes are paused. You can still change CPU and RAM."
+          : "Disk can only grow."}{" "}
+        {remaining + vm.diskGiB - disk} GiB quota left after resizing. CPU and
+        RAM are checked again at start.
       </small>
       <CPUChoice account={a} mode={mode} set={setMode} />
       <DiskOptions
@@ -266,7 +277,7 @@ function Resize({ vm }) {
   );
 }
 function Create({ image, source }) {
-  const { images, actor, run, vms, data } = useApp();
+  const { images, actor, run, vms, data, diskBlocked } = useApp();
   const [cpuMode, setMode] = useState(
     source?.cpuMode || (actor.reserved[0] ? "reserved" : "shared"),
   );
@@ -293,6 +304,7 @@ function Create({ image, source }) {
       disabled={
         !choice ||
         (cpuMode === "dedicated" && data.wholeCores === 0) ||
+        diskBlocked ||
         !!data.unavailable ||
         (!!data.actor && !keyNames.length)
       }
@@ -336,6 +348,11 @@ function Create({ image, source }) {
           Use the terminal or connect from another VM in this account. To SSH
           from your computer, connect Tailscale in{" "}
           <a href="#settings">Settings</a> first.
+        </div>
+      )}
+      {diskBlocked && (
+        <div className="error-box">
+          New disks are paused until the server has enough free space.
         </div>
       )}
       {!choice && <p>No images installed. Add an image on the Images page.</p>}
@@ -468,7 +485,7 @@ function Create({ image, source }) {
   );
 }
 function AddImage({ vm }) {
-  const { vms, actor, admin, images, run, data } = useApp();
+  const { vms, actor, admin, images, run, data, diskBlocked } = useApp();
   const own = vms.filter(
     (v) => v.account === actor.id && (!data.actor || v.phase === "stopped"),
   );
@@ -486,6 +503,11 @@ function AddImage({ vm }) {
           onChange={set}
         />
       </div>
+      {diskBlocked && (
+        <div className="error-box">
+          New images are paused until the server has enough free space.
+        </div>
+      )}
       {mode === "Catalog" ? (
         <div className="fields">
           {catalog.map((i) => (
@@ -503,6 +525,7 @@ function AddImage({ vm }) {
                 <Badge>Cached</Badge>
               ) : (
                 <Button
+                  disabled={diskBlocked}
                   icon={CloudDownload}
                   onClick={() => run("cache", { id: i.id })}
                 >
@@ -515,7 +538,7 @@ function AddImage({ vm }) {
       ) : (
         <Form
           label={mode === "Import" ? "Import image" : "Create image"}
-          disabled={mode === "From VM" && !id}
+          disabled={diskBlocked || (mode === "From VM" && !id)}
           submit={(f) =>
             run(mode === "Import" ? "import" : "snapshot", {
               name: f.name,
@@ -788,13 +811,44 @@ function Config() {
     <Form
       label="Save changes"
       submit={(f) =>
-        run("host", { ...sizes(f), name: f.name, factor: +factor })
+        run("host", {
+          ...sizes(f),
+          name: f.name,
+          factor: +factor,
+          diskLimits: {
+            warningGiB: +f.warningGiB,
+            criticalGiB: +f.criticalGiB,
+          },
+        })
       }
     >
       <Text label="Server name" name="name" defaultValue={data.host} />
       <div className="field">
         Reserve for host
         <Sizing initial={data.reserve} host />
+      </div>
+      <div className="field">
+        Disk pressure protection
+        <div className="disk-limits">
+          <Text
+            type="number"
+            label="Warning (GiB)"
+            min={2}
+            name="warningGiB"
+            defaultValue={data.diskLimits?.warningGiB ?? 10}
+          />
+          <Text
+            type="number"
+            label="Critical (GiB)"
+            min={1}
+            name="criticalGiB"
+            defaultValue={data.diskLimits?.criticalGiB ?? 4}
+          />
+        </div>
+        <small>
+          After host and pending reservations, warn below the first threshold
+          and keep the critical amount free. Existing VMs stay online.
+        </small>
       </div>
       <label className="field">
         Shared CPU overcommit
@@ -814,7 +868,7 @@ function Config() {
   );
 }
 function SearchDialog() {
-  const { vms, images, pages, close, open } = useApp();
+  const { vms, images, pages, close, open, diskBlocked } = useApp();
   const [q, set] = useState("");
   const results = [
     ...pages.map((p) => ({ name: p.title, to: p.id, type: "Page" })),
@@ -824,7 +878,11 @@ function SearchDialog() {
       type: "VM",
       ip: v.ip,
     })),
-    ...images.map((i) => ({ name: i.name, image: i, type: "Launch image" })),
+    ...(diskBlocked ? [] : images).map((i) => ({
+      name: i.name,
+      image: i,
+      type: "Launch image",
+    })),
   ].filter((o) =>
     (o.name + " " + (o.ip || "")).toLowerCase().includes(q.toLowerCase()),
   );
