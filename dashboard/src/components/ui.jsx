@@ -25,10 +25,12 @@ export const cpuLabels = {
   dedicated: "Dedicated",
 };
 export const isOwner = (account) => ["owner", "oliver"].includes(account?.id);
+
 export function roleLabel(account) {
   if (isOwner(account)) return "Server owner";
   return account.role === "admin" ? "Server admin" : "Member";
 }
+
 export function cpuModes(account) {
   const max = isOwner(account)
     ? "dedicated"
@@ -39,6 +41,7 @@ export function cpuModes(account) {
 export const hardware = [64, 512, 8192];
 export const total = (vms, k) =>
   vms.reduce((n, v) => n + (v.started || k === "diskGiB" ? v[k] : 0), 0);
+
 export function duration(sec) {
   if (sec < 60) return Math.max(0, Math.floor(sec)) + "s";
   if (sec < 3600) return Math.floor(sec / 60) + "m";
@@ -48,6 +51,7 @@ export function duration(sec) {
     Math.floor(sec / 86400) + "d " + Math.floor((sec % 86400) / 3600) + "h"
   );
 }
+
 export function time(t) {
   return new Date(t * 1000).toLocaleString("en-GB", {
     month: "short",
@@ -58,6 +62,7 @@ export function time(t) {
 }
 export const space = (g) =>
   g >= 1024 ? +(g / 1024).toFixed(2) + " TiB" : g + " GiB";
+
 export function OS({ os, size = 21 }) {
   const item = {
     Ubuntu: siUbuntu,
@@ -81,6 +86,7 @@ export function OS({ os, size = 21 }) {
     <Box size={size} />
   );
 }
+
 export function Avatar({ name }) {
   return (
     <span className="avatar">
@@ -92,6 +98,7 @@ export function Avatar({ name }) {
     </span>
   );
 }
+
 export function Button({ icon: Icon, children, variant, className, ...props }) {
   return (
     <button type="button" className={cx("btn", variant, className)} {...props}>
@@ -100,6 +107,7 @@ export function Button({ icon: Icon, children, variant, className, ...props }) {
     </button>
   );
 }
+
 export function IconButton({ icon: Icon, label, ...props }) {
   return (
     <button
@@ -113,6 +121,7 @@ export function IconButton({ icon: Icon, label, ...props }) {
     </button>
   );
 }
+
 export function Badge({ children, tone = "ok", dot = true }) {
   return (
     <span className={"badge " + tone}>
@@ -121,6 +130,7 @@ export function Badge({ children, tone = "ok", dot = true }) {
     </span>
   );
 }
+
 export function CopyButton({ text }) {
   const [done, set] = useState(false),
     { notify } = useApp();
@@ -141,6 +151,7 @@ export function CopyButton({ text }) {
     />
   );
 }
+
 export function SearchBox({ value, set, placeholder = "Search", ...props }) {
   return (
     <label className="search">
@@ -158,6 +169,7 @@ export function SearchBox({ value, set, placeholder = "Search", ...props }) {
     </label>
   );
 }
+
 export function Select({ value, onChange, children, label, ...props }) {
   return (
     <div className="select">
@@ -173,6 +185,7 @@ export function Select({ value, onChange, children, label, ...props }) {
     </div>
   );
 }
+
 export function Segments({ values, value, onChange, label }) {
   return (
     <div className="segments" role="group" aria-label={label}>
@@ -189,6 +202,7 @@ export function Segments({ values, value, onChange, label }) {
     </div>
   );
 }
+
 export function Page({ title, children, actions, subtitle }) {
   return (
     <>
@@ -203,6 +217,7 @@ export function Page({ title, children, actions, subtitle }) {
     </>
   );
 }
+
 export function Panel({ title, children, actions, className }) {
   return (
     <section className={cx("panel", className)}>
@@ -216,9 +231,11 @@ export function Panel({ title, children, actions, className }) {
     </section>
   );
 }
+
 export function Empty({ children }) {
   return <div className="empty">{children}</div>;
 }
+
 export function Table({ cols, children, empty = "No matches found" }) {
   return (
     <div className="table-wrap">
@@ -245,6 +262,7 @@ export function Table({ cols, children, empty = "No matches found" }) {
     </div>
   );
 }
+
 export function Meter({ value, max, color = "var(--green)" }) {
   return (
     <span className="meter">
@@ -257,6 +275,7 @@ export function Meter({ value, max, color = "var(--green)" }) {
     </span>
   );
 }
+
 export function Menu({ trigger, children, align = "", label, className = "" }) {
   const [open, set] = useState(false),
     ref = useRef(null);
@@ -295,6 +314,7 @@ export function Menu({ trigger, children, align = "", label, className = "" }) {
     </div>
   );
 }
+
 export function Item({ icon: Icon, children, danger, ...props }) {
   return (
     <button type="button" className={cx("item", danger && "red")} {...props}>
@@ -303,6 +323,7 @@ export function Item({ icon: Icon, children, danger, ...props }) {
     </button>
   );
 }
+
 export function Overlay({ title, children, wide = false, close }) {
   const ref = useRef(null);
   useEffect(() => {

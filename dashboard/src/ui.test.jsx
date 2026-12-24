@@ -45,6 +45,7 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 const button = (name) => screen.getByRole("button", { name });
+
 async function show(hash) {
   history.replaceState(null, "", "#" + hash);
   render(<App />);

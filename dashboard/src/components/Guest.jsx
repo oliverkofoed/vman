@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { dashboard } from "./dashboard";
+import { dashboard } from "../api";
 import { Button, useApp } from "./ui";
 import { Clipboard, Copy, Unplug } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";

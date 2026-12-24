@@ -21,7 +21,8 @@ import {
   Overlay,
   space,
   total,
-} from "./ui";
+} from "../components/ui";
+import { ranges, clock, clamp, series } from "./metrics";
 
 const colors = [
   "var(--green)",
@@ -46,7 +47,6 @@ const channels = [
   ],
 ];
 const modes = ["CPU & memory", "Disk space", "Disk I/O", "Network"];
-import { ranges, clock, clamp, series } from "./metrics";
 
 function path(values, w, h, top = 100) {
   return values
@@ -87,6 +87,7 @@ function Trace({ values, color, top = 100, small = false, opacity = 1 }) {
     </g>
   );
 }
+
 export function Spark({ values, color = colors[0] }) {
   return (
     <svg
@@ -101,6 +102,7 @@ export function Spark({ values, color = colors[0] }) {
 }
 const last = (arr) => arr[arr.length - 1];
 const round = (n) => +n.toFixed(1);
+
 export default function Performance({ vm, account }) {
   const { data, vms, now, admin, actor } = useApp();
   const [range, setRange] = useState("24h"),

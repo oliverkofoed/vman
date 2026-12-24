@@ -1,0 +1,35 @@
+.signin {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 5%, var(--mint), transparent 65%), var(--bg);
+}
+.signin form {
+  display: grid;
+  gap: 22px;
+  width: min(398px, 100%);
+  background: var(--surface);
+  padding: 34px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 12px 42px #0b25300d;
+}
+.signin-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 750;
+  color: var(--ink);
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+.signin p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.signin small {
+  line-height: 1.55;
+}

@@ -1,0 +1,164 @@
+dialog {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--text);
+  width: min(514px, calc(100vw - 28px));
+  max-width: none;
+  max-height: 92dvh;
+  box-shadow: 0 20px 70px #0b253023;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: #0b1a2c64;
+  backdrop-filter: blur(2px);
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog.wide {
+  width: min(1150px, 96vw);
+}
+.modal-title {
+  padding: 18px 22px 15px;
+  border-bottom: 1px solid var(--soft);
+}
+.modal-title h2 {
+  font-size: 18px;
+}
+.modal-actions {
+  justify-content: flex-end;
+  padding: 16px 22px;
+  border-top: 1px solid var(--soft);
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+}
+.fields {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.field input,
+.field textarea,
+.field select {
+  font-weight: 420;
+  min-width: 0;
+  min-height: 39px;
+}
+textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+.field .segments {
+  align-self: flex-start;
+}
+.cpu-choice .segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-self: stretch;
+}
+.cpu-choice .segments button {
+  justify-content: center;
+  height: 32px;
+}
+.cpu-choice small {
+  line-height: 1.5;
+  font-weight: 400;
+}
+.sizing {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.policy {
+  display: grid;
+  gap: 12px;
+}
+.policy > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 12px;
+}
+.chooser {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.chooser button {
+  padding: 10px 12px;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+.chooser button.selected {
+  border-color: var(--brand);
+  background: var(--mint);
+}
+.chooser button svg:last-child {
+  margin-left: auto;
+  color: var(--accent);
+}
+.help {
+  margin-top: 8px;
+}
+.tabs {
+  padding: 18px 22px 0;
+}
+.note,
+.error-box {
+  font-size: 12.5px;
+  padding: 12px;
+  border-radius: 8px;
+}
+.note {
+  background: var(--faint);
+  color: var(--muted);
+}
+.target-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 30px;
+}
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--surface);
+  box-shadow: 0 6px 22px #19263420;
+  padding: 12px 18px;
+  font-size: 13px;
+  border-radius: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.results {
+  max-height: 50vh;
+  overflow: auto;
+}
+.results small {
+  margin-left: auto;
+}
+.results .item svg:last-child {
+  margin: 0;
+}

@@ -1,4 +1,4 @@
-import { dashboard } from "./dashboard";
+import { dashboard } from "../api";
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import {
   Cpu,
@@ -18,7 +18,7 @@ import {
   resources,
   time,
   total,
-} from "./ui";
+} from "../components/ui";
 import { ranges, clock, clamp, stackHistory, other } from "./metrics";
 import "./overview.css";
 
