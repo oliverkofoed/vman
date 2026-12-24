@@ -155,11 +155,11 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
 </section>
 <section id="access">
 <h2><span class="num">03</span>Server &amp; accounts</h2>
-<p>Build VMAN in Go and distribute it as a single <code>vman</code> executable for Linux with KVM.</p>
-<p>The server owner <a href="https://tailscale.com/docs/features/sharing">shares the server</a> with individual Tailscale users and allows access only to VMAN’s HTTPS port. The dashboard and API listen only on Tailscale. Admins grant access immediately with <strong>Accounts → Add account</strong>. VMAN sends no email. VMAN maps Tailscale identities to accounts and issues revocable tokens for scripts.</p>
-<p>Each user adds an SSH public key and connects their own tailnet once with a <a href="https://tailscale.com/docs/features/oauth-clients">scoped OAuth client</a>. Each new VM joins that tailnet with a single-use key. Long-lived provider credentials stay on the trusted host.</p>
-<p>The first visit to Agent access creates one token per account. Users can list, select, create and revoke agent tokens. Each lasts one year and controls only VMs it creates.</p>
-<p>For SSH, pass the agent’s public key as <code>sshPublicKey</code> on VM creation. Install it only in that guest. The agent keeps its private key and connects as root to the returned <code>ip</code> over the tailnet on TCP port 22. Revoking API access leaves SSH keys in place.</p>
+<p>VMAN ships as one Go executable for Linux x86-64 with KVM. By default the dashboard and API use the host’s Tailscale HTTPS address. The owner can <a href="https://tailscale.com/docs/features/sharing">share the machine</a> and limit access to the dashboard port. Direct HTTPS and an SSH-forwarded Unix socket also work without Tailscale on the host.</p>
+<p>Admins grant access immediately with <strong>Accounts → Add account</strong>. VMAN sends no email. Members manage their own VMs. Server admins also manage accounts, quotas, shared images and host settings. Guest terminals and credentials stay private to each account.</p>
+<p>Users add SSH public keys and can connect their own tailnet once with a <a href="https://tailscale.com/docs/features/oauth-clients">scoped OAuth client</a>. New VMs join that account’s tailnet with single-use keys. Provider credentials stay on the host.</p>
+<p>The first visit to <strong>Agent access</strong> creates a token. Users can list, select, create and revoke tokens. Agent tokens last one year and control only the VMs they create, subject to configurable limits and permissions. Ordinary API tokens cover one account until revoked.</p>
+<p>Pass the agent’s public key as <code>sshPublicKey</code> on creation. Keep its private key local. Verify the returned <code>hostKey</code> and connect over the tailnet as root at <code>ip</code> on port 22. Expiry or revocation withdraws the token’s managed SSH grants on v2 guests. Offline guests reconcile at startup. Other valid grants and independently installed keys remain.</p>
 </section>
 <section id="capacity">
 <h2><span class="num">04</span>Capacity</h2>
@@ -168,10 +168,13 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
 <div class="track" aria-hidden="true"><div>&nbsp;</div><div>&nbsp;</div><div>&nbsp;</div></div>
 <div class="line"><span>4 host cores</span><span>8 reserved</span><span>52 shared</span></div>
 <p>On this 64-core server, 2× CPU overcommit allows up to <strong>104 active shared vCPUs</strong>. Keep RAM and disk within physical capacity.</p>
+<p>Choose shared, reserved or dedicated CPU scheduling within the account’s allowed modes. Dedicated mode pins each vCPU to a complete physical core and excludes other VMAN guests from its sibling threads.</p>
+<p>Both thin and guaranteed disks count at their logical size. Guaranteed storage preallocates private blocks on supported filesystems. Thin disks allocate on write and can run out of space.</p>
+<p>After host and pending reservations, VMAN warns below 10 GiB and pauses new allocations at 4 GiB or less, or when free space is unknown. Requests must leave the safety margin intact. Admins can adjust both thresholds and inspect storage under <strong>Settings</strong>. Disk pressure alone never stops VMs or deletes data.</p>
 </section>
 <section id="lifecycle">
 <h2><span class="num">05</span>VM lifecycle</h2>
-<p>The dashboard and scripts use the same API. This request starts a two-hour Debian VM.</p>
+<p>The dashboard sends actions to <code>/v1/action</code>. Scripts use the bearer API under <code>/v1/vms</code>. Both enforce the same account limits. For example, <code>POST /v1/vms</code> creates a Debian VM and queues it to boot.</p>
 <pre><b>POST</b> /v1/vms
 
 {
@@ -180,11 +183,12 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
   "ttl": "2h"
 }</pre>
 <ul>
-<li><strong>Create.</strong> Check and reserve resources atomically on create and start. Return the VM ID or explain the shortfall. Retrying with the same idempotency key returns the original ID.</li>
-<li><strong>Images.</strong> Verify and cache Debian stable and Ubuntu LTS once per version per host. Give every VM a private writable disk and unique SSH host keys.</li>
-<li><strong>List or inspect.</strong> Show boot status, tailnet enrollment, errors and a copyable SSH command.</li>
-<li><strong>Stop, start or reboot.</strong> Keep disk and identity. Stop releases CPU and RAM. A restart can fail if shared capacity is exhausted.</li>
-<li><strong>Delete or expire.</strong> Remove the VM, disk, tailnet device and route memberships. Omit <code>ttl</code> to keep a VM indefinitely. After host reboot, process expirations before restarting previously running VMs.</li>
+<li><strong>Create.</strong> Check capacity atomically on create and start. Return the VM ID or explain the shortfall. Retry the same request with its idempotency key. Supply optional cloud-init <code>userData</code> for first boot.</li>
+<li><strong>Images.</strong> Verify and cache Debian stable and Ubuntu LTS per host. Allow image imports and snapshots of stopped VMs. Give each VM a private writable disk and unique SSH host keys.</li>
+<li><strong>Inspect.</strong> Show boot status, tailnet enrollment, errors and an SSH command. The owning account can open a web terminal on a running v2 guest.</li>
+<li><strong>Stop or restart.</strong> Stopping releases CPU and RAM and retains disk and identity. Shared capacity may be unavailable on restart. Optional on-failure recovery retries unexpected exits with increasing delays.</li>
+<li><strong>Resize or clone.</strong> Stop the VM before changing CPU, memory or disk size. Disks can only grow. Clones of v2 guests get fresh identities. Thin clones use copy-on-write where supported.</li>
+<li><strong>Delete or expire.</strong> Remove the VM, disk and route memberships and queue tailnet removal. Retain performance history for 30 days from sampling. Omit <code>ttl</code> for no automatic expiry.</li>
 </ul>
 </section>
 <section id="network">
@@ -213,7 +217,8 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
 <section id="runtime">
 <h2><span class="num">09</span>Implementation</h2>
 <p>VMAN embeds the dashboard, JSON API and SQLite store. It handles metrics, routing and load balancing in Go.</p>
-<p>Bundle versioned copies of Firecracker, its jailer and <code>cloudflared</code>. Extract each helper on first use and supervise it as a separate process. Isolate each Cloudflare connector by account.</p>
+<p>At startup VMAN extracts the bundled Firecracker, jailer, guest kernel and <code>cloudflared</code> into private storage. Isolate each Cloudflare connector by account.</p>
+<p>A separate runtime keeps VMs and private networking running through controller restarts. After a host reboot, VMAN processes expirations and boots previously running VMs from disk. Stopped VMs stay off. Admins can enable systemd startup in Settings.</p>
 </section>
 </main></div>
 <script>

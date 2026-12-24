@@ -4,8 +4,11 @@ This Git checkout is also the installation directory (normally /vman).
   ./vman       Linux executable with the dashboard and runtime bundled
   machines/    Private database, master key, images, VM disks and guest logs
   .build/      Local tools, caches and temporary build files
-  src/         React dashboard. The Go server is in the repository root.
+  dashboard/   React pages, dialogs, charts and styles
+  internal/    Go controller, runtime, storage and integrations
+  cmd/guest/   Guest service built into catalog images
   README.md    Setup, API, upgrades and troubleshooting
+  CONTRIBUTING.md    Development, tests and source layout
 
 Run as root from this directory
   ./install.sh --check     Check a new host without building or starting VMAN.
@@ -23,6 +26,10 @@ Check systemctl status vman vman-runtime before starting another copy.
 The startup checkbox enables systemd at the next boot. For a dashboard-only
 update under systemd, run systemctl restart vman after building. Restarting
 vman-runtime interrupts guests. Schedule downtime first.
+
+For a custom data path, check the service arguments and ./vman doctor.
+Repeat ./build.sh --machines-dir /data/machines on each external-data build.
+The standard ./run.sh selects this checkout's machines/ directory.
 
 Check git status before editing. Preserve local changes and never expose
 secrets, the database or disks. Git ignores machines/, but git clean -fdx

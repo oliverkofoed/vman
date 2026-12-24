@@ -1,6 +1,8 @@
 # VMAN
 
-VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog. [Product spec](SPEC.md) · [HTML spec](SPEC.html) · [Delivery plan](PLAN.md)
+VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog.
+
+[Product spec](docs/SPEC.md) · [HTML spec](docs/SPEC.html) · [Development and testing](CONTRIBUTING.md)
 
 This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before adding accounts. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
 
@@ -29,6 +31,18 @@ Use Debian 13 or Ubuntu 24.04 with Git, Bash, curl, GNU tar, xz, gzip, util-linu
 | `./build.sh` | Test and atomically replace the binary, preserving the existing catalog, VM data and running processes. |
 
 For a source update, review `git status`, pull with `git pull --ff-only` and run `./build.sh`. Restart only the controller for dashboard updates. See [Restarts and host startup](#restarts-and-host-startup) for runtime upgrades and systemd. Enabling startup in Settings takes effect at the next boot.
+
+### Rebuild with an existing external machine directory
+
+For a checkout at `/data/vman` with VM data already at `/data/machines`, run the following as root.
+
+```sh
+cd /data/vman
+./build.sh --machines-dir /data/machines
+./vman doctor
+```
+
+Repeat the flag on **every rebuild** to keep this compiled default. Supply an existing private, root-owned directory (mode 0700) using its absolute path without symlinks. The build leaves the catalog and inventory in place. Check the storage path printed by `doctor` before restarting. Use `./vman serve` with the usual access flags. The standard `./run.sh` explicitly selects the checkout's `machines/` directory, overriding the compiled default.
 
 ## Start the installed Linux build
 
@@ -225,9 +239,9 @@ The machine directory holds `vman.db`, `master.key`, `catalog/`, `images/`, `dis
 
 The local manifest at `catalog/images.json` lists image ID, OS, name, version, byte size, uncompressed SHA-256 and a catalog filename or public HTTPS URL. New catalog entries load at startup. Update existing cached images from the dashboard after replacing the manifest. Existing VMs keep their own disks. Custom imports accept raw ext4 or gzip and require the uncompressed digest and VMAN guest service. Uploads are limited to 8 GiB and expanded imports to 32 GiB. VM snapshots are private and require a stopped VM. Snapshots can contain application credentials. The guest refreshes SSH and Tailscale identity on a new VM ID.
 
-## Build from source
+## Manual build
 
-Use Go 1.24.1 or later and Node 22.19 or later. On a Linux amd64 builder with curl and GNU tar, run
+For preview, tests and the source layout, see [Contributing](CONTRIBUTING.md). For a manual build, use Go 1.24.1 or later and Node 22.19 or later. On a Linux amd64 builder with curl and GNU tar, run
 
 ```sh
 npm ci --ignore-scripts
@@ -237,17 +251,6 @@ bash scripts/bundle.sh
 CGO_ENABLED=0 go build -trimpath -o vman .
 ```
 
-The bundle script verifies pinned SHA-256 values before extracting helpers. The provisioned LXC has a dedicated `./build-data.sh` that keeps the toolchain caches and outputs under `/data/vman`.
+The bundle script verifies pinned SHA-256 values before extracting helpers. This manual build uses the standalone storage default. For checkout-local tools and an explicit storage default, use `./build.sh`.
 
 For a fresh catalog, run `scripts/catalog.sh /absolute/path/to/catalog` as root on a trusted disposable Debian amd64 builder after bundling. It uses debootstrap, Debian archive keys, a pinned Ubuntu keyring, e2fsprogs, Python 3.11+, Go and mount namespaces. Copy that catalog directory to the VMAN machine directory. Review and refresh pinned releases and rebuild images for security updates.
-
-For local UI development only, run `npm start` or `./vman preview` on loopback. This explicit mock mode has switchable identities and simulated resources. Its optional `vman-preview.json` is separate from the live store.
-
-Set `VMAN_TEST_FEATURES=debian-stable` or `VMAN_TEST_FEATURES=ubuntu-lts` with the `TestRuntimeKVM` harness to test the v2 guest lifecycle, including installation of the `ed` package inside the disposable VM.
-
-To exercise KVM, use a disposable, empty mode-0700 directory containing the prepared `catalog/` and `bin/` with the kernel and helpers. Run the tests as root on a KVM host. Never target a real inventory.
-
-```sh
-VMAN_FLEET_TEST=/path/to/disposable VMAN_CONNECTOR_TEST=/path/to/disposable \
-  go test -count=1 -run 'TestRealFleet|TestConnectorCredentials' -timeout 5m -v .
-```

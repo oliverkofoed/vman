@@ -1,6 +1,6 @@
-# VMAN delivery plan
+# VMAN delivery plan (archived)
 
-The eight features below are implemented in the single-host Go executable and embedded React dashboard. See [Guest operations](README.md#guest-operations) for rollout instructions, supported filesystems and guest requirements. Release checks describe test scenarios, including storage configurations that require dedicated test hardware.
+This plan records eight features delivered in the single-host Go executable and embedded React dashboard. See [Guest operations](../../README.md#guest-operations) for rollout instructions, supported filesystems and guest requirements. Release checks describe test scenarios, including storage configurations that require dedicated test hardware.
 
 | Order | What users get | Why this order |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ The eight features below are implemented in the single-host Go executable and em
 ### Keep performance history after deletion
 
 - Archive VM ID, account ID, display name, lifetime, deletion reason and allocation changes. Preserve samples on delete and expiry. Purge them by sample age under the existing **30-day** retention policy. Remove archive metadata when its history ages out. Exclude credentials, user data and disks.
-- Record absolute CPU, memory and disk usage at collection time, before peak aggregation. Today [the charts](src/metrics.js) multiply historical percentages by current VM size. Convert surviving legacy samples using the last known size before enabling resizing. Already purged samples cannot be recovered.
+- Record absolute CPU, memory and disk usage at collection time, before peak aggregation. Earlier versions of [the charts](../../dashboard/src/charts/metrics.js) multiplied historical percentages by current VM size. Convert surviving legacy samples using the last known size before enabling resizing. Already purged samples cannot be recovered.
 - Make the overview and account charts include deleted VMs for the interval they existed. End all four series at deletion, including carried-forward disk usage. Show a read-only history page with a Deleted or Expired badge. Keep archives out of active counts, quotas, live VM APIs and action menus.
 - Query history by account, VM ID and time range. Avoid adding every archived sample to every dashboard poll. Keep same-name VMs distinct and preserve account isolation.
 
@@ -87,7 +87,7 @@ Introduce a versioned guest capability report. Ship updated Debian and Ubuntu ca
 ### Clone a stopped VM
 
 - Add **Clone** and `POST /v1/vms/{id}/clone`. Start with same-account, stopped sources. Let the user choose name, size, CPU mode, disk policy, keys, lifetime and fresh cloud-init input. Show estimated storage cost and copy method before confirmation.
-- Reuse [VMAN's disk copy helper](host_linux.go). Probe [reflink support](https://man7.org/linux/man-pages/man2/ioctl_ficlone.2.html) on the actual source and destination filesystem. Prefer reflinks for thin clones, otherwise use an independent copy. Use private preallocated storage for guaranteed clones. Never hard-link writable VM disks.
+- Reuse [VMAN's disk copy helper](../../internal/storage/space_linux.go). Probe [reflink support](https://man7.org/linux/man-pages/man2/ioctl_ficlone.2.html) on the actual source and destination filesystem. Prefer reflinks for thin clones, otherwise use an independent copy. Use private preallocated storage for guaranteed clones. Never hard-link writable VM disks.
 - Give the clone a fresh VM ID, private address, machine ID, SSH host keys, Tailscale identity and cloud-init state before enabling network services. Do not inherit agent grants, public routes or source provisioning instructions. Require a compatible identity-reset path and warn that application data and manually installed credentials remain on disk.
 
 **Release check** — Clone on ext4 and a reflink-capable test volume. Write different data to both VMs, delete the source, then boot the clone. Verify independent identities, access, routing, disk accounting and history.
