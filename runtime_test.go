@@ -48,6 +48,9 @@ func TestRuntimeReconnect(t *testing.T) {
 	if e = s.attachRuntime(true); e != nil {
 		t.Fatal(e)
 	}
+	if s.live.runtimeBuild == nil || *s.live.runtimeBuild != processBuild() || s.live.lastHeartbeat.IsZero() {
+		t.Fatal("missing runtime build or heartbeat on attachment")
+	}
 	old := s.live.remote
 	q := runtimeRequest{Op: "boot", Spec: spec(v, p), Seed: seed.Config{ID: v.ID}}
 	if _, _, e = old.call(ctx, q); e != nil {

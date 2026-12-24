@@ -40,6 +40,7 @@ type runtimeRequest struct {
 	Seed            seed.Config
 }
 type runtimeReply struct {
+	Build  *processInfo `json:",omitempty"`
 	Exits  []string
 	Secret string
 
@@ -163,6 +164,8 @@ func (r *vmRuntime) handle(q runtimeRequest, res *runtimeReply) (net.Conn, error
 		}
 		r.session = randomSecret()
 		res.Session = r.session
+		build := processBuild()
+		res.Build = &build
 		res.CPUs = &r.cpus
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -491,6 +494,8 @@ func (s *Manager) attachRuntime(external bool) error {
 		l.running[active.ID] = r.guest(active.ID)
 	}
 	l.remote = r
+	l.runtimeBuild = res.Build
+	l.lastHeartbeat = time.Now()
 	return nil
 }
 

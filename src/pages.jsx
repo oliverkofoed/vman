@@ -57,6 +57,7 @@ import {
 import Performance, { Spark } from "./charts";
 import { vmHistory } from "./metrics";
 import OverviewCharts from "./OverviewCharts";
+import Diagnostics from "./Diagnostics";
 import { AgentTokens } from "./agents";
 
 function Create({ options }) {
@@ -1262,6 +1263,7 @@ export function Settings() {
           </label>
         </Panel>
       )}
+      {admin && <Diagnostics />}
       {!data.actor && (
         <Panel title="Local preview">
           <div className="list-row">

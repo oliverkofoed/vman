@@ -165,6 +165,8 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 		return errors.New("choose a valid local forward port")
 	}
 	if mode == "doctor" {
+		build := processBuild()
+		fmt.Printf("VMAN %s (revision %.12s)\n", build.Version, build.Revision)
 		fmt.Printf("Storage %s\nCapacity %d CPUs, %d GiB RAM, %d GiB disk\n", dir, cap.CPU, cap.RAM, cap.Disk)
 		if direct.enabled() {
 			fmt.Println("Direct HTTPS", host, ip)
@@ -254,7 +256,11 @@ func start(mode, dir, email string, port int, socket, accounts string, direct di
 						log.Printf("runtime disconnected: %v", err)
 					}
 					cancel()
+					continue
 				}
+				s.Lock()
+				s.live.lastHeartbeat = time.Now()
+				s.Unlock()
 			}
 		}
 	}()

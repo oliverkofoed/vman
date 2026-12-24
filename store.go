@@ -58,8 +58,10 @@ type snapshot struct {
 	Private     private
 }
 type production struct {
-	exits     map[string]bool
-	transfers int64
+	runtimeBuild  *processInfo
+	lastHeartbeat time.Time
+	exits         map[string]bool
+	transfers     int64
 
 	cpus    cpuTopology
 	startup *startupConfig
@@ -357,7 +359,10 @@ func (s *Manager) view(id string) any {
 	st.Archive = nil
 	admin := s.isAdmin(id)
 	var host hostHistory
+	var diag *serverDiagnostics
+	free, diskErr := freeBytes(s.live.dir)
 	if admin {
+		diag = s.diagnostics(time.Now(), free, diskErr)
 		host = s.live.hostHistory()
 		st.Startup = s.live.startup.status()
 	}
@@ -369,7 +374,6 @@ func (s *Manager) view(id string) any {
 	st.Routes = filter(st.Routes, func(a Route) bool { return a.Account == id })
 	st.Agents = filter(st.Agents, func(a Grant) bool { return a.Account == id })
 	st.Tokens = filter(st.Tokens, func(a Token) bool { return a.Account == id })
-	free, _ := freeBytes(s.live.dir)
 	for i := range st.VMs {
 		v := &st.VMs[i]
 		if f, e := os.Stat(s.disk(v.ID)); e == nil {
@@ -387,17 +391,18 @@ func (s *Manager) view(id string) any {
 	}
 	return struct {
 		State
-		Actor       string      `json:"actor"`
-		HostHistory hostHistory `json:"hostHistory,omitempty"`
-		Admin       bool        `json:"admin"`
-		WholeCores  int         `json:"wholeCores"`
-		Hardware    [3]int      `json:"hardware"`
-		History     any         `json:"history"`
-		Health      any         `json:"health"`
-		Address     string      `json:"address"`
-		Unavailable string      `json:"unavailable"`
-		FreeBytes   int64       `json:"freeBytes"`
-	}{st, id, host, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
+		Actor       string             `json:"actor"`
+		HostHistory hostHistory        `json:"hostHistory,omitempty"`
+		Diagnostics *serverDiagnostics `json:"diagnostics,omitempty"`
+		Admin       bool               `json:"admin"`
+		WholeCores  int                `json:"wholeCores"`
+		Hardware    [3]int             `json:"hardware"`
+		History     any                `json:"history"`
+		Health      any                `json:"health"`
+		Address     string             `json:"address"`
+		Unavailable string             `json:"unavailable"`
+		FreeBytes   int64              `json:"freeBytes"`
+	}{st, id, host, diag, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

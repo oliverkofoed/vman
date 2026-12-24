@@ -411,7 +411,29 @@ test("live state uses authenticated identity and only real controls", async () =
     expect(button("Highlight Other")).toBeTruthy();
     expect(screen.getByText("800 GiB capacity")).toBeTruthy();
     cleanup();
+    state.freeBytes = 56 * 2 ** 30;
+    state.diagnostics = {
+      controller: { version: "v1.3", revision: "abc123", started: t - 100 },
+      runtime: { version: "v1.2", revision: "def456", started: t - 900 },
+      lastHeartbeat: t,
+      runtimeHealthy: true,
+      storage: "/vman/machines",
+      filesystem: "ext4",
+      workingBytes: 3 * 2 ** 30,
+      pendingBytes: 3 * 2 ** 30,
+      hostUptime: 3456,
+      kernel: "6.1.0",
+    };
+    state.events = [{ time: t, subject: "worker-01", kind: "Resize failed" }];
     await show("settings");
+    expect(screen.getByText("Runtime connected")).toBeTruthy();
+    expect(screen.getByText("v1.3 · abc123")).toBeTruthy();
+    expect(screen.getByText(/Different revision/)).toBeTruthy();
+    expect(
+      screen.getByText(/3.0 GiB available after reservations/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Less than 4 GiB/)).toBeTruthy();
+    expect(screen.getByText(/worker-01 · Resize failed/)).toBeTruthy();
     expect(screen.queryByText("Reset demo")).toBeNull();
     fireEvent.click(button("Connect"));
     expect(screen.getByLabelText("OAuth client secret")).toBeTruthy();

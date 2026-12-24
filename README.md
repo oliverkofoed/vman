@@ -13,11 +13,13 @@ sudo git clone https://github.com/oliverkofoed/vman.git /vman
 sudo /vman/install.sh
 ```
 
+To check a new host without downloading or installing anything, run `sudo /vman/install.sh --check`. The default installation runs these checks automatically before building. The checks use temporary files in the checkout, an empty KVM instance and a TAP device inside a disposable network namespace. They check storage, host Tailscale HTTPS configuration and whether the dashboard can bind to its address. They do not issue certificates, contact package mirrors or verify access from a second tailnet. An occupied dashboard port fails the startup check. For a running installation use `sudo /vman/install.sh --check --build-only` to check just the build prerequisites.
+
 Enter your personal Tailscale login email at the prompt. The installer downloads pinned build tools into the checkout, runs the test suite, builds the binary and prepares Debian and Ubuntu images. It starts the dashboard in the foreground. Open the full HTTPS name it prints. The Tailscale daemon supplies the dashboard certificate, so this mode needs no `certs/` directory or login code. Connect guest tailnets separately in Settings.
 
 The checkout is the installation directory. The binary is `/vman/vman`, VM data lives under `/vman/machines/` and temporary build files live in `/vman/.build/`. [readme.txt](readme.txt) is the quick guide on the server. An alternative absolute checkout path works too. Keep this tree under trusted administration and build from reviewed source. **Never run `git clean -fdx` here or delete the checkout to reinstall.** Git ignores the data directory, and destructive cleanup can erase every guest.
 
-Use Debian 13 or Ubuntu 24.04 with Git, Bash, curl, GNU tar, xz, gzip, util-linux and standard coreutils. Running guests needs KVM, TAP and iproute2. Creating a missing catalog also needs Python 3.11+, dpkg, wget, gpgv, e2fsprogs, chroot and mount namespaces. The installer checks prerequisites and leaves system packages and services alone. Allow several GiB for the build in addition to guest storage.
+Use Debian 13 or Ubuntu 24.04 with Git, Bash, curl, GNU tar, xz, gzip, util-linux and standard coreutils. The default startup checks require Python 3, KVM, TAP and iproute2. Creating a missing catalog also needs Python 3.11+, dpkg, wget, gpgv, e2fsprogs, chroot and mount namespaces. The installer checks prerequisites and leaves system packages and services alone. Allow several GiB for the build in addition to guest storage.
 
 | Command from `/vman` as root | Result |
 | --- | --- |
@@ -112,6 +114,12 @@ The first login configured at installation remains the **Server owner**. New acc
 Server admins can grant or revoke admin access, suspend other accounts, change quotas and server settings, manage shared images, and inspect, stop or delete VMs across accounts. They can view performance history for deleted VMs. The original owner cannot be demoted or suspended. Admins cannot demote or suspend themselves.
 
 SSH keys, web terminals, private images, guest tailnet credentials and API tokens remain account-specific. A server admin's bearer tokens still operate only on that account's VMs.
+
+## Server diagnostics
+
+Admins can open **Settings → Server diagnostics** to see the running controller and VM runtime builds, uptime, runtime heartbeat, host kernel, storage and recent VM failures. The installer uses a Git release description or a short commit ID for the build. After a controller upgrade the runtime can still be on an older revision. Older runtimes may omit build details. Schedule downtime before restarting the runtime.
+
+VMAN checks the runtime every five seconds and flags replies older than 15 seconds. The disk readout subtracts the host reserve and pending operations from actual free space. Below 4 GiB it warns that even the smallest new guaranteed disk may not fit. Account quotas and the working space needed for each operation still apply. The last five failure and recovery events from the past day appear in the panel.
 
 ## Reading the overview
 

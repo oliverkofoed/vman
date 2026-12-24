@@ -139,3 +139,25 @@ func copyDisk(out, in *os.File) error {
 	}
 	return out.Truncate(st.Size())
 }
+
+func (d *serverDiagnostics) inspectHost() {
+	var info unix.Sysinfo_t
+	if unix.Sysinfo(&info) == nil {
+		d.HostUptime = int64(info.Uptime)
+	}
+	var name unix.Utsname
+	if unix.Uname(&name) == nil {
+		d.Kernel = unix.ByteSliceToString(name.Release[:])
+	}
+	var fs unix.Statfs_t
+	if unix.Statfs(d.Storage, &fs) == nil {
+		switch fs.Type {
+		case unix.EXT4_SUPER_MAGIC:
+			d.Filesystem = "ext4"
+		case unix.XFS_SUPER_MAGIC:
+			d.Filesystem = "XFS"
+		default:
+			d.Filesystem = "Other (thin disks only)"
+		}
+	}
+}

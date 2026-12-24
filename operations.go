@@ -230,6 +230,11 @@ func (s *Manager) workingSpace() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	return s.uncommittedBytes(free), nil
+}
+
+func (s *Manager) uncommittedBytes(free int64) int64 {
+	l := s.live
 	available := free - (int64(s.Reserve.Disk) << 30) - l.transfers
 	for _, v := range s.VMs {
 		p := l.Plans[v.ID]
@@ -239,7 +244,7 @@ func (s *Manager) workingSpace() (int64, error) {
 			available -= s.diskCost(v.Disk, v.Image, v.DiskPolicy, p.Source)
 		}
 	}
-	return available, nil
+	return available
 }
 func (s *Manager) checkSpace(need int64) error {
 	available, err := s.workingSpace()

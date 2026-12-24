@@ -1797,3 +1797,51 @@ select:disabled {
 .provision .field {
   margin-top: 14px;
 }
+
+.diagnostics {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.diagnostics .panel-title {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.diagnostic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.diagnostic-grid > div {
+  padding: 18px 21px;
+  border-top: 1px solid var(--soft);
+  display: flex;
+  gap: 13px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.diagnostic-grid > div:nth-child(even) {
+  border-left: 1px solid var(--soft);
+}
+.diagnostics svg {
+  color: var(--muted);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.diagnostic-grid span {
+  display: block;
+  margin: 4px 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.diagnostics .diag-warning {
+  color: var(--amber);
+  font-weight: 500;
+}
+@container (max-width: 640px) {
+  .diagnostic-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diagnostic-grid > div:nth-child(even) {
+    border-left: 0;
+  }
+}

@@ -8,6 +8,7 @@ This Git checkout is also the installation directory (normally /vman).
   README.md    Setup, API, upgrades and troubleshooting
 
 Run as root from this directory
+  ./install.sh --check     Check a new host without building or starting VMAN.
   ./install.sh             First install. Builds images and starts in foreground.
   ./vman doctor            Check KVM and the host's Tailscale connection.
   ./run.sh                 Start manually after setup. Repeat any custom flags.
@@ -17,6 +18,7 @@ Open the printed https://<machine>.<tailnet>.ts.net:8443 address. The default
 dashboard uses the host's Tailscale login and HTTPS. Guests use the separate
 account credentials in Settings. No VMAN certificate directory is needed.
 
+Settings > Server diagnostics shows builds, uptime and available disk space.
 Check systemctl status vman vman-runtime before starting another copy.
 The startup checkbox enables systemd at the next boot. For a dashboard-only
 update under systemd, run systemctl restart vman after building. Restarting

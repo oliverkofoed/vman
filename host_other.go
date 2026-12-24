@@ -17,3 +17,5 @@ func reflink(out, in *os.File) bool { return false }
 type hostProbe struct{}
 
 func (*hostProbe) read(string, []string) [3]hostPoint { return [3]hostPoint{} }
+
+func (d *serverDiagnostics) inspectHost() {}
