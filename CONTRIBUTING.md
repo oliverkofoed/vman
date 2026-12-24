@@ -36,7 +36,7 @@ Preview uses simulated VMs and switchable identities. Keep it private. By defaul
 | [scripts](scripts) | Host preflight, toolchain, runtime bundle, guest image builds and development checks. |
 | [docs](docs) | [Product spec](docs/SPEC.md), [HTML version](docs/SPEC.html) and [archived delivery plan](docs/archive/PLAN.md). |
 
-Run npm and Go commands from the repository root. Vite reads `dashboard/` and writes `static/dist/`. The Linux bundle script stages helpers in `static/runtime/`. Go embeds both at build time. Keep generated files out of Git. For installation, storage options and updates, see the [operator guide](README.md).
+Run npm and Go commands from the repository root. Vite reads `dashboard/` and writes `static/dist/`. The Linux bundle script stages helpers in `static/runtime/`. Go embeds both at build time. Keep generated files out of Git. For installation, storage options and updates, see the [operator guide](docs/operations.md).
 
 ## Optional Linux integration tests
 

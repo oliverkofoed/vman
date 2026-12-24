@@ -7,7 +7,8 @@ This Git checkout is also the installation directory (normally /vman).
   dashboard/   React pages, dialogs, charts and styles
   internal/    Go controller, runtime, storage and integrations
   cmd/guest/   Guest service built into catalog images
-  README.md    Setup, API, upgrades and troubleshooting
+  README.md    Quick start and daily operations
+  docs/operations.md    Access modes, API, upgrades and troubleshooting
   CONTRIBUTING.md    Development, tests and source layout
 
 Run as root from this directory

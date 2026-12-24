@@ -1,6 +1,6 @@
 # VMAN delivery plan (archived)
 
-This plan records eight features delivered in the single-host Go executable and embedded React dashboard. See [Guest operations](../../README.md#guest-operations) for rollout instructions, supported filesystems and guest requirements. Release checks describe test scenarios, including storage configurations that require dedicated test hardware.
+This plan records eight features delivered in the single-host Go executable and embedded React dashboard. See [Guest operations](../operations.md#guest-operations) for rollout instructions, supported filesystems and guest requirements. Release checks describe test scenarios, including storage configurations that require dedicated test hardware.
 
 | Order | What users get | Why this order |
 | --- | --- | --- |
