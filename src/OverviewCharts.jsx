@@ -19,7 +19,7 @@ import {
   time,
   total,
 } from "./ui";
-import { ranges, clock, clamp, stackHistory } from "./metrics";
+import { ranges, clock, clamp, stackHistory, other } from "./metrics";
 import "./overview.css";
 
 const palette = [
@@ -43,6 +43,7 @@ const metrics = [
   { title: "Network", icon: ArrowDownUp, unit: "Mbps" },
 ];
 function color(vm) {
+  if (vm === other) return "#8998ad";
   // Keep the same hue after sorting, account filtering and VM creation.
   const number = Number(vm.id.replace("vm-", ""));
   const i = Number.isFinite(number)
@@ -115,6 +116,11 @@ function OverviewCharts({ machines: active, account }) {
   );
   const selected = archive.find((v) => v.id === archiveID);
   const machines = selected ? [selected] : [...active, ...archive];
+  const [view, setView] = useState("Whole host");
+  const host =
+    !scope && !selected && (data.actor ? data.hostHistory?.[step] : "preview");
+  const includeHost = host && view === "Whole host";
+  const legend = includeHost ? [other, ...machines] : machines;
   const [zoom, setZoom] = useState(null);
   const [expanded, expand] = useState(false);
   const [cursor, setCursor] = useState(null);
@@ -131,6 +137,7 @@ function OverviewCharts({ machines: active, account }) {
       range,
       events,
       zoom?.window,
+      includeHost ? host : null,
     );
     rows.forEach((row) => {
       row.limit = axisLimit(Math.max(...row.total));
@@ -139,10 +146,10 @@ function OverviewCharts({ machines: active, account }) {
       });
     });
     return { times, rows };
-  }, [machines, events, range, anchor, zoom]);
+  }, [machines, events, range, anchor, zoom, includeHost, host]);
   const end = times.length - 1;
   const index = cursor?.index ?? end;
-  const focus = machines.find((m) => m.id === (pin || highlight || cursor?.id));
+  const focus = legend.find((m) => m.id === (pin || highlight || cursor?.id));
   const names = new Set(),
     duplicateNames = new Set();
   for (const v of machines) {
@@ -202,7 +209,7 @@ function OverviewCharts({ machines: active, account }) {
     drag.current = null;
   }
   function scrub(e, i) {
-    setCursor({ index: readIndex(e), id: e.target.dataset.vm, track: i });
+    setCursor({ index: readIndex(e), id: e.target.dataset.series, track: i });
   }
   function key(e, i) {
     if (e.key === "Escape") {
@@ -224,6 +231,18 @@ function OverviewCharts({ machines: active, account }) {
     <div className="history">
       <div className="history-tools">
         <h2>Resource usage</h2>
+        {host && (
+          <Segments
+            label="Resource scope"
+            values={["Whole host", "VMs only"]}
+            value={view}
+            onChange={(v) => {
+              setView(v);
+              setPin(null);
+              setHighlight(null);
+            }}
+          />
+        )}
         <div className="actions">
           {zoom && (
             <IconButton label="Reset zoom" icon={RotateCcw} onClick={reset} />
@@ -260,7 +279,10 @@ function OverviewCharts({ machines: active, account }) {
                 setID(e.target.value);
               }}
             >
-              <option value="">All VMs · {archive.length} archived</option>
+              <option value="">
+                {includeHost ? "Whole host" : "All VMs"} · {archive.length}{" "}
+                archived
+              </option>
               {archive.map((vm) => (
                 <option key={vm.id} value={vm.id}>
                   {vm.name} · {vm.id} · {vm.reason}
@@ -291,21 +313,25 @@ function OverviewCharts({ machines: active, account }) {
           ))}
         </details>
       )}
-      {!machines.length ? (
+      {!legend.length ? (
         <Empty>No VMs to chart yet.</Empty>
       ) : (
         <>
           <div
             className="machine-key"
             role="group"
-            aria-label="Highlight a VM across charts"
+            aria-label="Highlight a series across charts"
             onMouseLeave={() => setHighlight(null)}
           >
-            {machines.map((vm) => (
+            {legend.map((vm) => (
               <button
                 type="button"
                 key={vm.id}
-                title={label(vm) + " · Click to pin"}
+                title={
+                  vm === other
+                    ? "Host usage outside VM processes and disks · Click to pin"
+                    : label(vm) + " · Click to pin"
+                }
                 aria-label={"Highlight " + label(vm)}
                 aria-pressed={pin === vm.id}
                 onMouseEnter={() => setHighlight(vm.id)}
@@ -321,13 +347,26 @@ function OverviewCharts({ machines: active, account }) {
               </button>
             ))}
           </div>
+          {includeHost && (
+            <small className="host-note">
+              Other is host usage outside Firecracker processes and VM disks.
+              Storage covers the filesystem holding the VMs.
+            </small>
+          )}
           {metrics.map(({ title, icon: Icon, unit }, i) => {
-            const { layers, total: totals, limit } = rows[i];
-            const current = layers.find((l) => l.vm === focus);
-            const value = current ? current.values[index] : totals[index];
+            const { layers, total: totals, limit, capacity } = rows[i];
+            const activeFocus = i === 3 && focus === other ? null : focus;
+            const current = layers.find((l) => l.vm === activeFocus);
+            const missingHost =
+              includeHost && i < 3 && layers[0].values[index] == null;
+            const value = current
+              ? current.values[index]
+              : missingHost && !machines.length
+                ? null
+                : totals[index];
             const cap = scope
               ? scope[resources[i]]
-              : (data.hardware || hardware)[i];
+              : (capacity ?? (data.hardware || hardware)[i]);
             const allocated =
               i < 3
                 ? total(
@@ -347,13 +386,15 @@ function OverviewCharts({ machines: active, account }) {
                     {title}
                   </h3>
                   <div className="history-number">
-                    {pretty(value / (currentUnit === "TiB" ? 1024 : 1))}{" "}
+                    {value == null
+                      ? "—"
+                      : pretty(value / (currentUnit === "TiB" ? 1024 : 1))}{" "}
                     <small>{currentUnit}</small>
                   </div>
                   <small
                     title={
-                      focus
-                        ? label(focus)
+                      activeFocus
+                        ? label(activeFocus)
                         : i < 3
                           ? allocated +
                             " " +
@@ -362,15 +403,25 @@ function OverviewCharts({ machines: active, account }) {
                           : undefined
                     }
                   >
-                    {focus ? (
+                    {activeFocus ? (
                       <>
-                        <i style={{ background: color(focus) }} />
-                        {label(focus)}
+                        <i style={{ background: color(activeFocus) }} />
+                        {label(activeFocus)}
                       </>
+                    ) : missingHost ? (
+                      machines.length ? (
+                        "VMs only · No host sample"
+                      ) : (
+                        "No host sample"
+                      )
                     ) : i === 3 ? (
-                      "In + out"
+                      includeHost ? (
+                        "VM traffic · In + out"
+                      ) : (
+                        "In + out"
+                      )
                     ) : i === 0 ? (
-                      cap + (scope ? " vCPUs" : " physical cores")
+                      cap + (scope ? " vCPUs" : " logical CPUs")
                     ) : (
                       pretty(cap / scaleUnit) + " " + unitText + " capacity"
                     )}
@@ -425,13 +476,16 @@ function OverviewCharts({ machines: active, account }) {
                     {layers.map((layer) => (
                       <path
                         key={layer.vm.id}
-                        data-vm={layer.vm.id}
+                        data-vm={layer.vm === other ? undefined : layer.vm.id}
+                        data-series={layer.vm.id}
                         d={layer.path}
                         fill={color(layer.vm)}
                         stroke="var(--surface)"
                         vectorEffect="non-scaling-stroke"
                         strokeWidth=".55"
-                        opacity={!focus ? 0.88 : layer === current ? 1 : 0.23}
+                        opacity={
+                          !activeFocus ? 0.88 : layer === current ? 1 : 0.23
+                        }
                       />
                     ))}
                   </svg>

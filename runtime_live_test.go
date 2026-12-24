@@ -162,6 +162,19 @@ func TestRuntimeKVM(t *testing.T) {
 	} else {
 		v = create("restart-test", "", 1)
 	}
+	var probe hostProbe
+	probe.read(dir, []string{v.ID})
+	time.Sleep(300 * time.Millisecond)
+	for i, point := range probe.read(dir, []string{v.ID}) {
+		var parts map[string]float64
+		if err := json.Unmarshal(point.Parts, &parts); err != nil {
+			t.Fatal(err)
+		}
+		if value, ok := parts[v.ID]; !ok || point.Capacity <= 0 || (i > 0 && value <= 0) {
+			t.Fatalf("missing host attribution for metric %d: %s", i, point.Parts)
+		}
+	}
+	t.Log("verified live host CPU, memory and disk attribution")
 	stop(manager)
 	connect := func() *ssh.Client {
 		// Exercise the runtime during a controller outage. The next controller

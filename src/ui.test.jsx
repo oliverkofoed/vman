@@ -67,6 +67,15 @@ test("overview renders four stacked timelines with a consistent color per VM", a
     ]),
   );
   expect(keys[0].length).toBe(12);
+  for (const plot of plots.slice(0, 3)) {
+    expect(plot.querySelector("path").dataset.series).toBe("host-other");
+  }
+  expect(plots[3].querySelector('[data-series="host-other"]')).toBeNull();
+  fireEvent.click(button("Highlight Other"));
+  expect(plots[0].querySelector("path").getAttribute("opacity")).toBe("1");
+  fireEvent.click(button("VMs only"));
+  expect(screen.queryByRole("button", { name: "Highlight Other" })).toBeNull();
+  fireEvent.click(button("Whole host"));
   for (const k of keys) expect(k).toEqual(keys[0]);
   fireEvent.click(button("7d"));
   expect(within(panel).getAllByRole("img", { name: /over 7d/ })).toHaveLength(
@@ -85,6 +94,7 @@ test("overview renders four stacked timelines with a consistent color per VM", a
       .getByRole("region", { name: "VM resource history" })
       .querySelectorAll("path[data-vm]"),
   ).toHaveLength(8);
+  expect(screen.queryByRole("button", { name: "Highlight Other" })).toBeNull();
   expect(screen.queryByText("web-01")).toBeNull();
 });
 test("View performance scopes all four stacks to the selected account", async () => {
@@ -333,6 +343,7 @@ test("switch account hides other users and admin controls", async () => {
   fireEvent.click(button("Switch account"));
   fireEvent.click(button(/Alex Jensen/));
   await screen.findByRole("link", { name: "design-studio" });
+  expect(screen.queryByRole("button", { name: "Highlight Other" })).toBeNull();
   expect(screen.queryByText("web-01")).toBeNull();
   expect(screen.queryByText("Accounts")).toBeNull();
   fireEvent.click(button("Create VM"));
@@ -387,6 +398,18 @@ test("live state uses authenticated identity and only real controls", async () =
     expect(screen.queryByRole("button", { name: "Switch account" })).toBeNull();
     expect(screen.getAllByText("Live Member").length).toBeGreaterThan(0);
     expect(screen.getByText("No VMs to chart yet.")).toBeTruthy();
+    cleanup();
+    const t = Math.floor(Date.now() / 360000) * 360;
+    state.hostHistory = {
+      360: [
+        [{ t, total: 2, capacity: 12, parts: {} }],
+        null,
+        [{ t, total: 128, capacity: 800, parts: {} }],
+      ],
+    };
+    await show("overview");
+    expect(button("Highlight Other")).toBeTruthy();
+    expect(screen.getByText("800 GiB capacity")).toBeTruthy();
     cleanup();
     await show("settings");
     expect(screen.queryByText("Reset demo")).toBeNull();
@@ -470,9 +493,9 @@ test("create with provisioning, resize and clone through the dashboard", async (
   await screen.findByRole("heading", { level: 1, name: /cloud-test-copy/ });
 });
 
-test("invite a server admin and revoke access from Accounts", async () => {
+test("add a server admin and revoke access from Accounts", async () => {
   await show("accounts");
-  fireEvent.click(button("Invite user"));
+  fireEvent.click(button("Add account"));
   const form = within(screen.getByRole("dialog"));
   const role = form.getByLabelText("Server role");
   expect(role.value).toBe("member");
@@ -484,7 +507,7 @@ test("invite a server admin and revoke access from Accounts", async () => {
   });
   fireEvent.change(role, { target: { value: "admin" } });
   expect(form.getByText(/stop or delete/)).toBeTruthy();
-  fireEvent.click(button("Create invitation"));
+  fireEvent.click(form.getByRole("button", { name: "Add account" }));
   const row = () => within(screen.getByRole("row", { name: /Sam Admin/ }));
   await screen.findByRole("row", { name: /Sam Admin/ });
   expect(row().getByText("Server admin")).toBeTruthy();

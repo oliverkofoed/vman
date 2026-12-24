@@ -709,7 +709,7 @@ function Person({ account }) {
       : permission;
   return (
     <Form
-      label={account ? "Save changes" : "Create invitation"}
+      label={account ? "Save changes" : "Add account"}
       submit={(f) =>
         run("account", {
           person: {
@@ -775,7 +775,7 @@ function Person({ account }) {
         availability.
         {!account &&
           (data.actor
-            ? " Share the server through Tailscale separately."
+            ? " No email is sent. Share the server and dashboard URL separately."
             : " This demo creates an account without sending email.")}
       </div>
     </Form>
@@ -877,7 +877,7 @@ export default function Dialogs({ modal }) {
     "add-image": "Add image",
     route: p.route ? "Edit route" : "Publish route",
     domain: "Connect domain",
-    account: p.account ? "Edit account" : "Invite user",
+    account: p.account ? "Edit account" : "Add account",
     host: "Configure server",
     key: "Add SSH key",
     tail: "Connect Tailscale",

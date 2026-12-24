@@ -2,7 +2,7 @@
 
 VMAN runs Firecracker microVMs on one Linux x86-64 server. A single executable embeds a React dashboard, management API, SQLite driver, Firecracker, jailer, guest kernel and Cloudflare connector. Base guest images live in a separate catalog. [Product spec](SPEC.md) · [HTML spec](SPEC.html) · [Delivery plan](PLAN.md)
 
-This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before inviting users. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
+This is an early implementation for a trusted group. The KVM suite exercises Debian and Ubuntu boots, SSH, isolation, snapshots, disk persistence and lifecycle. Provider contract tests use local responses. Verify real Tailscale enrollment, certificate issuance and Cloudflare routing in your environment before adding accounts. Review the pinned kernel, dependencies and isolation for your threat model before hosting untrusted workloads.
 
 ## Install from a Git checkout
 
@@ -47,7 +47,7 @@ openssl rand -hex 32 > logins/admin@localhost.code
   --login-dir /vman/logins
 ```
 
-Sign in with the contents of the code file. Keep this reusable credential private. Each invited VMAN account needs its own 32-byte random code in a mode-0600 file named `<login>.code`. Replacing or removing a code invalidates its active dashboard sessions. The browser keeps a session token in tab storage for up to 12 hours. Sign out from the top bar. The VM API requires separate bearer tokens.
+Sign in with the contents of the code file. Keep this reusable credential private. Each VMAN account needs its own 32-byte random code in a mode-0600 file named `<login>.code`. Replacing or removing a code invalidates its active dashboard sessions. The browser keeps a session token in tab storage for up to 12 hours. Sign out from the top bar. The VM API requires separate bearer tokens.
 
 VMAN reads the configured certificate and key at TLS handshakes. The certificate provider must handle renewal.
 
@@ -102,7 +102,7 @@ The runtime and controller both require access to the same machine directory. To
 
 1. In **Settings**, add a public SSH key and connect the account's tailnet before launching VMs. Use an OAuth client with write access to `auth_keys` and `devices:core` restricted to a dedicated device tag such as `tag:vman`. The client determines the destination tailnet. The tailnet name is a display label. Allow TCP 22 to the VM tag. Each new VM gets a short-lived single-use enrollment key. Changing tailnets currently requires removing the account's VMs.
 2. In **Images**, cache Debian or Ubuntu, then choose **Create VM**. The first launch can also populate the cache automatically. Click a VM to see boot state, private address, SSH host key, Tailscale address, metrics and routes.
-3. In **Accounts**, invite your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. For SSH mode, configure the user mapping above. For Tailscale HTTPS mode, separately share the host machine through Tailscale. They configure their own SSH keys and tailnet. Choose **Server admin** under **Server role** if you both want to administer VMAN.
+3. In **Accounts → Add account**, enter your friend's exact Tailscale login, set limits and select reserved or shared policies per resource. VMAN sends no email. Send them the dashboard URL. For SSH mode, configure the user mapping above. For Tailscale HTTPS mode, separately share the host machine through Tailscale. They configure their own SSH keys and tailnet. Choose **Server admin** under **Server role** if you both want to administer VMAN.
 4. To publish HTTP services, connect a zone under **Networking** using a Cloudflare token with Zone Read, DNS Edit on that zone and Cloudflare Tunnel Edit on its account. Use a hostname with no conflicting DNS record. VMAN creates a locally managed tunnel for the zone and proxied DNS records for published names. Configure HTTPS enforcement at the Cloudflare edge. Public endpoints need their own application authentication.
 
 ### Shared administration
@@ -112,6 +112,17 @@ The first login configured at installation remains the **Server owner**. New acc
 Server admins can grant or revoke admin access, suspend other accounts, change quotas and server settings, manage shared images, and inspect, stop or delete VMs across accounts. They can view performance history for deleted VMs. The original owner cannot be demoted or suspended. Admins cannot demote or suspend themselves.
 
 SSH keys, web terminals, private images, guest tailnet credentials and API tokens remain account-specific. A server admin's bearer tokens still operate only on that account's VMs.
+
+## Reading the overview
+
+With **All accounts** selected, admins can switch between **Whole host** and **VMs only**. Whole host samples Linux every 10 seconds, even when there are no VMs. The bottom **Other** layer covers the rest of the system, including VMAN itself, other applications and cached images.
+
+- **CPU** compares busy logical CPUs with Firecracker process CPU time.
+- **Memory** compares total RAM minus Linux's available memory estimate with Firecracker resident memory.
+- **Storage** covers the filesystem containing the VM directory. Each VM contributes allocated disk blocks even when stopped. Separate filesystems elsewhere on the host are excluded.
+- **Network** shows guest traffic in both views. Adding counters from host, tunnel and virtual interfaces could count the same bytes more than once.
+
+For each metric, the stack shows the VM breakdown at the host peak in that interval. Attribution is approximate. Shared pages or extents can overlap, so VM contributions are scaled proportionally if their sum exceeds host usage. Unattributed activity falls under **Other**. History before the first host sample, **VMs only**, and individual account views use guest-reported measurements.
 
 ## CPU modes
 

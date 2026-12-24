@@ -219,6 +219,7 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 	l.db.SetMaxOpenConns(1)
 	_, e = l.db.Exec(`PRAGMA temp_store=MEMORY;
  CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,data BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS host_samples(step INTEGER, metric INTEGER, t INTEGER, total REAL, capacity REAL, parts BLOB, PRIMARY KEY(step,metric,t)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS samples(vm TEXT,t INTEGER,step INTEGER,cpu REAL,ram REAL,disk REAL,rx REAL,tx REAL,rd REAL,wr REAL, PRIMARY KEY(vm,step,t)) WITHOUT ROWID;`)
 	if e != nil {
 		return nil, e
@@ -276,6 +277,8 @@ func openStore(dir, email string, capacity Resources) (*Manager, error) {
 	return s, nil
 }
 
+var historySteps = [...]int64{15, 360, 2520, 10800}
+
 type sample struct {
 	at     time.Time
 	report seed.Report
@@ -308,7 +311,7 @@ func (s *Manager) measure(v VM, r seed.Report) {
 		return
 	}
 	defer tx.Rollback()
-	for _, step := range []int64{15, 360, 2520, 10800} {
+	for _, step := range historySteps {
 		_, e = tx.Exec(`INSERT INTO samples VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(vm,step,t) DO UPDATE SET cpu=max(cpu,excluded.cpu),ram=max(ram,excluded.ram),disk=max(disk,excluded.disk),rx=max(rx,excluded.rx),tx=max(tx,excluded.tx),rd=max(rd,excluded.rd),wr=max(wr,excluded.wr),cores=max(cores,excluded.cores),memory=max(memory,excluded.memory),used=max(used,excluded.used)`, v.ID, now.Unix()/step*step, step, values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[0]*float64(v.CPU)/100, values[1]*float64(v.RAM)/100, values[2]*float64(v.Disk)/100)
 		if e != nil {
 			return
@@ -353,7 +356,9 @@ func (s *Manager) view(id string) any {
 	st := s.State
 	st.Archive = nil
 	admin := s.isAdmin(id)
+	var host hostHistory
 	if admin {
+		host = s.live.hostHistory()
 		st.Startup = s.live.startup.status()
 	}
 	allow := func(a string) bool { return a == id || admin }
@@ -382,16 +387,17 @@ func (s *Manager) view(id string) any {
 	}
 	return struct {
 		State
-		Actor       string `json:"actor"`
-		Admin       bool   `json:"admin"`
-		WholeCores  int    `json:"wholeCores"`
-		Hardware    [3]int `json:"hardware"`
-		History     any    `json:"history"`
-		Health      any    `json:"health"`
-		Address     string `json:"address"`
-		Unavailable string `json:"unavailable"`
-		FreeBytes   int64  `json:"freeBytes"`
-	}{st, id, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
+		Actor       string      `json:"actor"`
+		HostHistory hostHistory `json:"hostHistory,omitempty"`
+		Admin       bool        `json:"admin"`
+		WholeCores  int         `json:"wholeCores"`
+		Hardware    [3]int      `json:"hardware"`
+		History     any         `json:"history"`
+		Health      any         `json:"health"`
+		Address     string      `json:"address"`
+		Unavailable string      `json:"unavailable"`
+		FreeBytes   int64       `json:"freeBytes"`
+	}{st, id, host, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, free}
 }
 func (s *Manager) find(id string) *VM {
 	i := slices.IndexFunc(s.VMs, func(v VM) bool { return v.ID == id })

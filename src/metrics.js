@@ -159,24 +159,61 @@ export function vmHistory(vm, now, range, events, intervals) {
   }));
 }
 
-export function stackHistory(machines, now, range, events, zoom) {
+export const other = { id: "host-other", name: "Other" };
+
+export function stackHistory(machines, now, range, events, zoom, host) {
+  const step = ranges[range] / 240;
+  const anchor = Math.floor(now / step) * step;
+  const trim = (points) =>
+    points.slice(zoom?.[0] ?? 0, zoom ? zoom[1] + 1 : undefined);
   const samples = machines.map((vm) => ({
     vm,
-    points: vmHistory(vm, now, range, events).slice(
-      zoom?.[0] ?? 0,
-      zoom ? zoom[1] + 1 : undefined,
-    ),
+    points: trim(vmHistory(vm, now, range, events)),
   }));
-  const times = samples[0]?.points.map((point) => point.t) ?? [];
+  const times =
+    samples[0]?.points.map((point) => point.t) ??
+    trim(Array.from({ length: 241 }, (_, i) => anchor - (240 - i) * step));
   const rows = Array.from({ length: 4 }, (_, metric) => {
+    const layers = samples.map(({ vm, points }) => ({
+      vm,
+      values: points.map((p) => p.values[metric]),
+    }));
+    let capacity;
+    if (host && metric < 3) {
+      const points = new Map(
+        (host === "preview" ? [] : host[metric] || []).map((p) => [p.t, p]),
+      );
+      const values = times.map((t, i) => {
+        if (host === "preview")
+          return [2, 24, 540][metric] * (1 + 0.3 * noise(t / 600, metric + 89));
+        // A refresh can land just before the first reading of a new bucket.
+        const point =
+          points.get(t) ??
+          (t === anchor && now - t < 15 ? points.get(t - step) : null);
+        if (!point) return null; // retain guest history from before host monitoring
+        capacity = point.capacity;
+        let assigned = 0;
+        for (const layer of layers) {
+          const value = point.parts[layer.vm.id] ?? 0;
+          layer.values[i] = value;
+          assigned += value;
+        }
+        // Shared extents and resident pages may be counted in multiple guests.
+        // Never stack more than the independently measured machine total.
+        if (assigned > point.total) {
+          for (const layer of layers) layer.values[i] *= point.total / assigned;
+        }
+        return Math.max(0, point.total - assigned);
+      });
+      layers.unshift({ vm: other, values });
+    }
     let total = times.map(() => 0);
-    const layers = samples.map(({ vm, points }) => {
-      const bottom = total;
-      const values = points.map((p) => p.values[metric]);
-      total = values.map((value, i) => value + bottom[i]);
-      return { vm, bottom, top: total, values };
-    });
-    return { total, layers };
+    for (const layer of layers) {
+      layer.bottom = total;
+      total = layer.values.map((value, i) => (value ?? 0) + total[i]);
+      layer.top = total;
+    }
+    return { total, layers, capacity };
   });
   return { times, rows };
 }

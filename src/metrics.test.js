@@ -72,3 +72,50 @@ test("archived charts keep absolute samples and stop carrying disk at deletion",
   expect(rows.map((r) => r.total.at(-2))).toEqual([0, 0, 0, 0]);
   expect(rows.map((r) => r.total.at(-1))).toEqual([0, 0, 0, 0]);
 });
+
+test("Other is the balance at each host peak, including during zoom", () => {
+  const guest = {
+    id: "vm-1",
+    started: 1,
+    history: { 15: [[9000, 10, 30, 20, 7, 5, 0, 0, 1, 1, 5]] },
+  };
+  const host = [
+    [{ t: 9000, total: 6, capacity: 16, parts: { "vm-1": 2 } }],
+    [{ t: 9000, total: 20, capacity: 32, parts: { "vm-1": 4 } }],
+    [{ t: 9000, total: 70, capacity: 100, parts: { "vm-1": 25 } }],
+  ];
+  const { rows, times } = stackHistory(
+    [guest],
+    9000,
+    "1h",
+    [],
+    [220, 240],
+    host,
+  );
+  expect(times).toHaveLength(21);
+  expect(rows.map((r) => r.total.at(-1))).toEqual([6, 20, 70, 12]);
+  expect(rows.map((r) => r.layers.at(-1).bottom.at(-1))).toEqual([
+    4, 16, 45, 0,
+  ]);
+  expect(rows[2].capacity).toBe(100);
+  expect(rows[0].layers[0].values[0]).toBeNull();
+  expect(rows[3].layers).toHaveLength(1);
+  expect(
+    stackHistory([guest], 9000, "1h", []).rows.map((r) => r.total.at(-1)),
+  ).toEqual([1, 1, 5, 12]);
+});
+
+test("host charts support empty servers and avoid double counting shared storage", () => {
+  const host = [
+    null,
+    null,
+    [{ t: 9000, capacity: 90, total: 6, parts: { a: 8, b: 4 } }],
+  ];
+  const { rows, times } = stackHistory([], 9000, "1h", [], null, host);
+  expect(times.at(-1)).toBe(9000);
+  expect(rows[2].layers[0].values.at(-1)).toBe(6);
+  const vms = ["a", "b"].map((id) => ({ id, history: {} }));
+  const storage = stackHistory(vms, 9000, "1h", [], null, host).rows[2];
+  expect(storage.layers.map((l) => l.values.at(-1))).toEqual([0, 4, 2]);
+  expect(storage.total.at(-1)).toBe(6);
+});

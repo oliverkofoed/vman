@@ -604,7 +604,7 @@ func (s *Manager) applyAction(q Action) (any, error) {
 		list := slices.Clone(s.Accounts)
 		for _, x := range list {
 			if strings.EqualFold(x.Email, p.Email) && x.ID != p.ID {
-				return nil, errors.New("Email already invited")
+				return nil, errors.New("An account already uses this email")
 			}
 		}
 		hadAdmin := false

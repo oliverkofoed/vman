@@ -6,9 +6,9 @@ VMAN lets people share a Linux/KVM server, launch Firecracker VMs from a browser
 
 Build VMAN in Go and distribute it as a single `vman` executable for Linux with KVM.
 
-Each server has one trusted owner. The owner joins the server to their tailnet, [shares the machine](https://tailscale.com/docs/features/sharing) with invited users and restricts their access to VMAN's HTTPS port. The dashboard and API listen only on Tailscale. VMAN maps invited Tailscale identities to accounts and issues revocable account tokens for scripts.
+Each server has one trusted owner. The owner joins the server to their tailnet, [shares the machine](https://tailscale.com/docs/features/sharing) with individual users and restricts their access to VMAN's HTTPS port. The dashboard and API listen only on Tailscale. VMAN maps Tailscale identities to accounts and issues revocable account tokens for scripts.
 
-Users manage only their own resources. Each account adds an SSH public key and connects its own tailnet once with a [scoped OAuth client](https://tailscale.com/docs/features/oauth-clients). New VMs automatically join that tailnet using single-use enrollment keys. Provider credentials stay on the host.
+Admins use **Accounts → Add account** to grant access immediately. VMAN sends no email. Members manage only their own resources. Each account adds an SSH public key and connects its own tailnet once with a [scoped OAuth client](https://tailscale.com/docs/features/oauth-clients). New VMs automatically join that tailnet using single-use enrollment keys. Provider credentials stay on the host.
 
 The first visit to Agent access creates one token per account. Users can list, select, create and revoke agent tokens. Each lasts one year and controls only VMs it creates.
 
@@ -27,9 +27,10 @@ On a 64-core server, setting aside 4 cores for the host and reserving 8 leaves 5
 
 Stack four charts vertically on the overview for CPU, memory, storage and network traffic. Align their time axes and stack one area per VM, using the same color for that VM throughout. Show disk I/O on the VM detail page. Show actual usage alongside allocation and limits. On the server view, distinguish physical CPU capacity from allocated vCPUs.
 
+- In **Whole host**, stack **Other** below the VMs for CPU, memory and storage on the VM filesystem. Keep network traffic and account views scoped to VMs.
 - Switch between 1 hour, 24 hours, 7 days and 30 days. Hover to read all charts at the same instant. Drag to zoom. Mark starts, stops and reboots on the timeline.
 - Give each VM a sparkline in the list. Click through for detailed charts, its SSH command and public routes.
-- Users see their account and VMs. The owner can also view the whole server and break usage down by account. Keep 30 days of history locally, preserving peaks when summarizing older samples.
+- Users see their account and VMs. Admins can also view the whole server and break usage down by account. Keep 30 days of history locally, preserving peaks when summarizing older samples.
 
 ## VM lifecycle
 

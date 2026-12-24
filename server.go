@@ -365,7 +365,7 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 		}
 		s.Unlock()
 		if !permitted {
-			reject(w, 403, "Invitation required")
+			reject(w, 403, "No active VMAN account for this login")
 			return
 		}
 		if !s.acquireTransfer() {
@@ -430,7 +430,7 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identity func(
 		}
 		if q.Actor == "" {
 			s.Unlock()
-			reject(w, 403, "Invitation required")
+			reject(w, 403, "No active VMAN account for this login")
 			return
 		}
 		if r.URL.Path == "/v1/terminal-ticket" || r.URL.Path == "/v1/boot-log" {

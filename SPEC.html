@@ -148,14 +148,15 @@ nav,header,.controls div{display:none}.layout{display:block;padding:0}body{font-
 </figure>
 <ul>
 <li>Show usage, allocations and limits together. Distinguish physical cores from allocated vCPUs.</li>
+<li>Admins can switch between Whole host and VMs only. The Other layer shows host CPU, memory and storage outside VM processes and disks. Network shows VM traffic.</li>
 <li>Synchronize hover across charts, support drag to zoom and mark starts, stops and reboots. Retain 30 days locally and preserve peaks when summarizing older samples.</li>
-<li>Give each VM a sparkline. Open it for detailed charts, its SSH command and public routes. Users see their own account and VMs. The owner can also view the server by account.</li>
+<li>Give each VM a sparkline. Open it for detailed charts, its SSH command and public routes. Users see their own account and VMs. Admins can also view the server by account.</li>
 </ul>
 </section>
 <section id="access">
 <h2><span class="num">03</span>Server &amp; accounts</h2>
 <p>Build VMAN in Go and distribute it as a single <code>vman</code> executable for Linux with KVM.</p>
-<p>The server owner <a href="https://tailscale.com/docs/features/sharing">shares the server</a> with invited Tailscale users and allows access only to VMAN’s HTTPS port. The dashboard and API listen only on Tailscale. VMAN maps invited identities to accounts and issues revocable tokens for scripts.</p>
+<p>The server owner <a href="https://tailscale.com/docs/features/sharing">shares the server</a> with individual Tailscale users and allows access only to VMAN’s HTTPS port. The dashboard and API listen only on Tailscale. Admins grant access immediately with <strong>Accounts → Add account</strong>. VMAN sends no email. VMAN maps Tailscale identities to accounts and issues revocable tokens for scripts.</p>
 <p>Each user adds an SSH public key and connects their own tailnet once with a <a href="https://tailscale.com/docs/features/oauth-clients">scoped OAuth client</a>. Each new VM joins that tailnet with a single-use key. Long-lived provider credentials stay on the trusted host.</p>
 <p>The first visit to Agent access creates one token per account. Users can list, select, create and revoke agent tokens. Each lasts one year and controls only VMs it creates.</p>
 <p>For SSH, pass the agent’s public key as <code>sshPublicKey</code> on VM creation. Install it only in that guest. The agent keeps its private key and connects as root to the returned <code>ip</code> over the tailnet on TCP port 22. Revoking API access leaves SSH keys in place.</p>

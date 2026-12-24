@@ -96,6 +96,6 @@ func TestServerAdmin(t *testing.T) {
 	member.Email = "new@example.com"
 	save(testOwner, member, 200)
 	if !s.isAdmin(s.Accounts[3].ID) {
-		t.Fatal("invite with admin role")
+		t.Fatal("add account with admin role")
 	}
 }

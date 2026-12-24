@@ -254,3 +254,10 @@
     display: none;
   }
 }
+.host-note {
+  display: block;
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}

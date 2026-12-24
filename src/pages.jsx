@@ -865,7 +865,7 @@ export function Accounts() {
           icon={UserRoundPlus}
           onClick={() => open("account")}
         >
-          Invite user
+          Add account
         </Button>
       }
     >
@@ -1268,7 +1268,7 @@ export function Settings() {
             <div>
               <strong>Simulated infrastructure</strong>
               <small>
-                No real VMs, network changes, invitations or credentials. Tokens
+                No real VMs, network changes, accounts or credentials. Tokens
                 reset on server restart.
               </small>
             </div>

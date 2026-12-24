@@ -279,6 +279,8 @@ func (s *Manager) run(ctx context.Context) {
 	for id := range l.exits {
 		l.ackExit(id)
 	}
+	jobs.Add(1)
+	go func() { defer jobs.Done(); s.monitorHost(ctx) }()
 	iteration := 0
 	for {
 		s.Lock()
