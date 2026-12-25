@@ -47,6 +47,13 @@ afterAll(() => {
 });
 const button = (name) => screen.getByRole("button", { name });
 
+function axisTicks(plot) {
+  return Array.from(
+    plot.querySelectorAll(".history-scale span"),
+    (el) => el.textContent,
+  );
+}
+
 async function show(hash) {
   history.replaceState(null, "", "#" + hash);
   render(<App />);
@@ -94,6 +101,9 @@ test("overview renders four stacked timelines with a consistent color per VM", a
     ]),
   );
   expect(keys[0].length).toBe(12);
+  const capacities = () =>
+    plots.slice(0, 3).map((plot) => axisTicks(plot)[0].split(" ")[0]);
+  expect(capacities()).toEqual(["64", "512", "8"]);
   for (const plot of plots.slice(0, 3)) {
     expect(plot.querySelector("path").dataset.series).toBe("host-other");
   }
@@ -101,10 +111,12 @@ test("overview renders four stacked timelines with a consistent color per VM", a
   fireEvent.click(button("Highlight Other"));
   expect(plots[0].querySelector("path").getAttribute("opacity")).toBe("1");
   fireEvent.click(button("VMs only"));
+  expect(capacities()).toEqual(["64", "512", "8"]);
   expect(screen.queryByRole("button", { name: "Highlight Other" })).toBeNull();
   fireEvent.click(button("Whole host"));
   for (const k of keys) expect(k).toEqual(keys[0]);
   fireEvent.click(button("7d"));
+  expect(capacities()).toEqual(["64", "512", "8"]);
   expect(within(panel).getAllByRole("img", { name: /over 7d/ })).toHaveLength(
     4,
   );
@@ -141,6 +153,11 @@ test("View performance scopes all four stacks to the selected account", async ()
     "Memory over 24h",
     "Storage over 24h",
     "Network over 24h",
+  ]);
+  expect(plots.slice(0, 3).map((plot) => axisTicks(plot)[0])).toEqual([
+    "12",
+    "64",
+    "1,000",
   ]);
   for (const plot of plots) {
     expect(
@@ -496,6 +513,20 @@ test("live state uses authenticated identity and only real controls", async () =
     await show("overview");
     expect(button("Highlight Other")).toBeTruthy();
     expect(screen.getByText("800 GiB capacity")).toBeTruthy();
+    const historyPanel = screen.getByRole("region", {
+      name: "VM resource history",
+    });
+    const tracks = within(historyPanel).getAllByRole("img");
+    expect(tracks.map(axisTicks)).toEqual([
+      ["12", "6", "0"],
+      ["24", "12", "0"],
+      ["800", "400", "0"],
+      ["1", "0.5", "0"],
+    ]);
+    // 128 GiB on an 800 GiB filesystem fills 16% of the plot.
+    expect(tracks[2].querySelector("path").getAttribute("d")).toContain(
+      "240,84.000",
+    );
     cleanup();
     state.diskLimits = { warningGiB: 10, criticalGiB: 4 };
     state.diskPressure = "warning";

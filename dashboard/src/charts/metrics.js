@@ -161,7 +161,15 @@ export function vmHistory(vm, now, range, events, intervals) {
 
 export const other = { id: "host-other", name: "Other" };
 
-export function stackHistory(machines, now, range, events, zoom, host) {
+export function stackHistory(
+  machines,
+  now,
+  range,
+  events,
+  zoom,
+  host,
+  includeHost = true,
+) {
   const step = ranges[range] / 240;
   const anchor = Math.floor(now / step) * step;
   const trim = (points) =>
@@ -178,11 +186,11 @@ export function stackHistory(machines, now, range, events, zoom, host) {
       vm,
       values: points.map((p) => p.values[metric]),
     }));
-    let capacity;
-    if (host && metric < 3) {
-      const points = new Map(
-        (host === "preview" ? [] : host[metric] || []).map((p) => [p.t, p]),
-      );
+    // Keep the latest measured capacity even when zooming or hiding Other.
+    const readings = Array.isArray(host) ? host[metric] : null;
+    const capacity = readings?.at(-1)?.capacity;
+    if (includeHost && host && metric < 3) {
+      const points = new Map((readings || []).map((p) => [p.t, p]));
       const values = times.map((t, i) => {
         if (host === "preview")
           return [2, 24, 540][metric] * (1 + 0.3 * noise(t / 600, metric + 89));
@@ -191,7 +199,6 @@ export function stackHistory(machines, now, range, events, zoom, host) {
           points.get(t) ??
           (t === anchor && now - t < 15 ? points.get(t - step) : null);
         if (!point) return null; // retain guest history from before host monitoring
-        capacity = point.capacity;
         let assigned = 0;
         for (const layer of layers) {
           const value = point.parts[layer.vm.id] ?? 0;

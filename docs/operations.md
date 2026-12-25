@@ -178,6 +178,8 @@ Pressure alone never stops a VM or deletes data. You can start provisioned VMs, 
 
 With **All accounts** selected, admins can switch between **Whole host** and **VMs only**. Whole host samples Linux every 10 seconds, even when there are no VMs. The bottom **Other** layer covers the rest of the system, including VMAN itself, other applications and cached images.
 
+CPU, memory and storage start at zero and use the full host capacity as the top of each axis. Switching to **VMs only** or zooming keeps the same scale. Account views use the account’s quotas. Network and individual archived VM charts scale to the visible peak.
+
 - **CPU** compares busy logical CPUs with Firecracker process CPU time.
 - **Memory** compares total RAM minus Linux's available memory estimate with Firecracker resident memory.
 - **Storage** covers the filesystem containing the VM directory. Each VM contributes allocated disk blocks even when stopped. Separate filesystems elsewhere on the host are excluded.

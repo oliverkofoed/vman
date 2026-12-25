@@ -137,16 +137,36 @@ function OverviewCharts({ machines: active, account }) {
       range,
       events,
       zoom?.window,
-      includeHost ? host : null,
+      host,
+      includeHost,
     );
-    rows.forEach((row) => {
-      row.limit = axisLimit(Math.max(...row.total));
+    rows.forEach((row, i) => {
+      if (i < resources.length) {
+        row.capacity = scope
+          ? scope[resources[i]]
+          : (row.capacity ?? (data.hardware || hardware)[i]);
+      }
+      row.limit =
+        !selected && row.capacity > 0
+          ? row.capacity
+          : axisLimit(Math.max(...row.total));
       row.layers.forEach((layer) => {
         layer.path = band(layer, row.limit);
       });
     });
     return { times, rows };
-  }, [machines, events, range, anchor, zoom, includeHost, host]);
+  }, [
+    machines,
+    events,
+    range,
+    anchor,
+    zoom,
+    includeHost,
+    host,
+    data.hardware,
+    scope,
+    selected,
+  ]);
   const end = times.length - 1;
   const index = cursor?.index ?? end;
   const focus = legend.find((m) => m.id === (pin || highlight || cursor?.id));
@@ -354,7 +374,7 @@ function OverviewCharts({ machines: active, account }) {
             </small>
           )}
           {metrics.map(({ title, icon: Icon, unit }, i) => {
-            const { layers, total: totals, limit, capacity } = rows[i];
+            const { layers, total: totals, limit, capacity: cap } = rows[i];
             const activeFocus = i === 3 && focus === other ? null : focus;
             const current = layers.find((l) => l.vm === activeFocus);
             const missingHost =
@@ -364,9 +384,6 @@ function OverviewCharts({ machines: active, account }) {
               : missingHost && !machines.length
                 ? null
                 : totals[index];
-            const cap = scope
-              ? scope[resources[i]]
-              : (capacity ?? (data.hardware || hardware)[i]);
             const allocated =
               i < 3
                 ? total(
@@ -377,7 +394,9 @@ function OverviewCharts({ machines: active, account }) {
             const scaleUnit = unit === "GiB" && limit >= 1024 ? 1024 : 1;
             const unitText = scaleUnit === 1024 ? "TiB" : unit;
             const currentUnit =
-              current && scaleUnit === 1024 && value < 1024 ? "GiB" : unitText;
+              scaleUnit === 1024 && value != null && value < 1024
+                ? "GiB"
+                : unitText;
             return (
               <div key={title} className="history-row">
                 <div className="history-info">

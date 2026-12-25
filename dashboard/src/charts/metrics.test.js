@@ -98,6 +98,12 @@ test("Other is the balance at each host peak, including during zoom", () => {
     4, 16, 45, 0,
   ]);
   expect(rows[2].capacity).toBe(100);
+  const zoomed = stackHistory([guest], 9000, "1h", [], [0, 10], host);
+  const vmsOnly = stackHistory([guest], 9000, "1h", [], null, host, false);
+  for (const view of [zoomed, vmsOnly]) {
+    expect(view.rows.map((r) => r.capacity)).toEqual([16, 32, 100, undefined]);
+  }
+  expect(vmsOnly.rows.map((r) => r.total.at(-1))).toEqual([1, 1, 5, 12]);
   expect(rows[0].layers[0].values[0]).toBeNull();
   expect(rows[3].layers).toHaveLength(1);
   expect(

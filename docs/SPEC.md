@@ -34,6 +34,7 @@ After host and pending reservations, VMAN warns below 10 GiB and pauses new allo
 Stack four charts vertically on the overview for CPU, memory, storage and network traffic. Align their time axes and stack one area per VM, using the same color for that VM throughout. Show disk I/O on the VM detail page. Show actual usage alongside allocation and limits. On the server view, distinguish physical CPU capacity from allocated vCPUs.
 
 - In **Whole host**, stack **Other** below the VMs for CPU, memory and storage on the VM filesystem. Keep network traffic and account views scoped to VMs.
+- Scale CPU, memory and storage from zero to host capacity or the selected account’s quota. Keep these limits when zooming. Scale network traffic and individual archived VM charts to visible usage.
 - Switch between 1 hour, 24 hours, 7 days and 30 days. Hover to read all charts at the same instant. Drag to zoom. Mark starts, stops and reboots on the timeline.
 - Give each VM a sparkline in the list. Click through for detailed charts, its SSH command and public routes.
 - Users see their account and VMs. Admins can also view the whole server and break usage down by account. Keep 30 days of history locally, preserving peaks when summarizing older samples.
