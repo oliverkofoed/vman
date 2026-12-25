@@ -1,6 +1,57 @@
 import React from "react";
+import { ExternalLink } from "lucide-react";
 import { useApp } from "../components/ui";
 import { Text, Form } from "./Form";
+
+function ConsoleLink({ page, children }) {
+  return (
+    <a
+      href={`https://console.tailscale.com/admin/${page}`}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {children}
+      <ExternalLink size={12} aria-hidden="true" />
+    </a>
+  );
+}
+
+function TailscaleSetup({ connected }) {
+  return (
+    <details className="tailscale-setup" open={!connected}>
+      <summary>Set up in the Tailscale admin console</summary>
+      <ol>
+        <li>
+          In <ConsoleLink page="dns">DNS</ConsoleLink>, copy the tailnet name
+          ending in <code>.ts.net</code>. Use the tailnet your VMs should join.
+        </li>
+        <li>
+          Open{" "}
+          <ConsoleLink page="acls/visual/tags">
+            Access controls → Tags
+          </ConsoleLink>
+          . Choose <strong>Create tag</strong>, enter <code>vman</code> and
+          save. Enter <code>tag:vman</code> below, or reuse an existing VM tag.
+        </li>
+        <li>
+          Open{" "}
+          <ConsoleLink page="settings/trust-credentials">
+            Trust credentials
+          </ConsoleLink>{" "}
+          and choose <strong>Credential → OAuth</strong>. Enable{" "}
+          <strong>Write</strong> for <strong>Auth Keys</strong> and{" "}
+          <strong>Devices → Core</strong>. Select the same VM tag for{" "}
+          <strong>both</strong>.
+        </li>
+        <li>
+          Choose <strong>Generate credential</strong>. Paste the client ID and
+          secret into VMAN before closing that page. The secret is shown only
+          once.
+        </li>
+      </ol>
+    </details>
+  );
+}
 
 export function Credential({ type }) {
   const { data, actor, run } = useApp();
@@ -16,6 +67,9 @@ export function Credential({ type }) {
       }
       submit={(f) => run(type, data.actor ? f : { name: f.name })}
     >
+      {data.actor && type === "tail" && (
+        <TailscaleSetup connected={!!actor.tail} />
+      )}
       <Text
         label={
           {
@@ -66,7 +120,7 @@ export function Credential({ type }) {
       <div className="note">
         {data.actor
           ? {
-              tail: "Use a Tailscale OAuth client with auth_keys and devices:core write permissions scoped to the VM tag. Each guest receives a single-use key.",
+              tail: "The OAuth client determines which tailnet your VMs join. For SSH, allow your devices to reach the VM tag on TCP port 22.",
               domain:
                 "Grant Zone Read, DNS Edit on this zone and Cloudflare Tunnel Edit on its account.",
               token:

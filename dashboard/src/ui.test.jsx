@@ -578,7 +578,32 @@ test("live state uses authenticated identity and only real controls", async () =
     expect(screen.getByText(/worker-01 · Resize failed/)).toBeTruthy();
     expect(screen.queryByText("Reset demo")).toBeNull();
     fireEvent.click(button("Connect"));
-    expect(screen.getByLabelText("OAuth client secret")).toBeTruthy();
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Connect Tailscale" }),
+    );
+    const guide = dialog
+      .getByText("Set up in the Tailscale admin console")
+      .closest("details");
+    expect(guide.open).toBe(true);
+    for (const [name, path] of [
+      ["DNS", "dns"],
+      ["Access controls → Tags", "acls/visual/tags"],
+      ["Trust credentials", "settings/trust-credentials"],
+    ]) {
+      const link = dialog.getByRole("link", { name });
+      expect(link.href).toBe("https://console.tailscale.com/admin/" + path);
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toContain("noreferrer");
+    }
+    expect(guide.textContent).toContain("Auth Keys and Devices → Core");
+    expect(guide.textContent).toContain("same VM tag for both");
+    expect(dialog.getByLabelText("Device tag").value).toBe("tag:vman");
+    const secret = dialog.getByLabelText("OAuth client secret");
+    expect(secret.type).toBe("password");
+    fireEvent.change(secret, { target: { value: "test-secret" } });
+    fireEvent.click(guide.querySelector("summary"));
+    expect(guide.open).toBe(false);
+    expect(secret.value).toBe("test-secret");
   } finally {
     vi.stubGlobal("fetch", previewFetch);
   }

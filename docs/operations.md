@@ -127,10 +127,12 @@ Add your OpenSSH public key under **Settings → SSH keys**. The web terminal an
 
 Configure this before creating the account’s first VM. Changing tailnets currently requires removing the account’s VMs.
 
-1. In your Tailscale policy, create a dedicated device tag such as `tag:vman` and allow your devices to reach it on TCP port 22.
-2. Create a [Tailscale OAuth client](https://tailscale.com/docs/features/oauth-clients) with write access to `auth_keys` and `devices:core`. Restrict both permissions to the same tag.
-3. In **Settings → Private network → Connect**, enter the tailnet name, OAuth client ID, secret and device tag. The client determines the destination tailnet. The name is a display label.
-4. Choose **Create VM**. VMAN caches the image on first launch and issues a single-use enrollment key. Open the VM page to check its Tailscale address and SSH host key.
+1. In the Tailscale admin console, select the tailnet your VMs should join. Copy the name ending in `.ts.net` from [DNS](https://console.tailscale.com/admin/dns).
+2. Open [Access controls → Tags](https://console.tailscale.com/admin/acls/visual/tags). Choose **Create tag**, enter `vman` and save. Use the full tag `tag:vman` in VMAN. If you already have a dedicated VM tag, use it throughout instead. Allow your devices to reach the tag on TCP port 22 for SSH.
+3. In [Trust credentials](https://console.tailscale.com/admin/settings/trust-credentials), choose **Credential → OAuth**. Enable **Write** for **Auth Keys** (`auth_keys`) and **Devices → Core** (`devices:core`). Select the same VM tag for both permissions.
+4. Choose **Generate credential**. Copy the client ID and secret before closing the page. Tailscale only displays the secret once. See [Tailscale’s OAuth client guide](https://tailscale.com/docs/features/oauth-clients) for role requirements.
+5. In VMAN, open **Settings → Private network → Connect** and enter all four values. The client determines the destination tailnet. The name is a display label.
+6. Choose **Create VM**. VMAN caches the image on first launch and issues a single-use enrollment key. Open the VM page to check its Tailscale address and SSH host key.
 
 ### Add another person
 
