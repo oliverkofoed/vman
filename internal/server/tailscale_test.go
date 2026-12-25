@@ -29,12 +29,12 @@ func TestTailscaleDashboardCertificateDomain(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
 	})}
 	for _, domains = range [][]string{nil, {"other.example.ts.net"}} {
-		if _, _, err := Self(); err == nil || !strings.Contains(err.Error(), "HTTPS certificates") {
+		if _, _, err := self(t.Context()); err == nil || !strings.Contains(err.Error(), "HTTPS certificates") {
 			t.Fatalf("missing HTTPS guidance: %v", err)
 		}
 	}
 	domains = []string{host}
-	if name, ip, err := Self(); err != nil || name != host || ip != "100.80.20.10" {
+	if name, ip, err := self(t.Context()); err != nil || name != host || ip != "100.80.20.10" {
 		t.Fatal(name, ip, err)
 	}
 }

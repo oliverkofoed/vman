@@ -74,7 +74,19 @@ VMAN reads the configured certificate and key at TLS handshakes. The certificate
 
 ### SSH dashboard
 
-This mode works without Tailscale installed on the server. Use a root-owned socket directory protected against writes by other users. Start VMAN on the Linux server with a mapping from an existing Linux SSH user to a VMAN login.
+Use a root-owned socket directory protected against writes by other users. Map each Linux SSH user to their VMAN login.
+
+To **keep Tailscale HTTPS and add SSH** on an existing installation, start the controller with both options. Replace the example mapping with your Linux user and existing VMAN login.
+
+```sh
+sudo /vman/run.sh --tailscale-https --port 8443 \
+  --ssh-socket /vman/dashboard.sock --ssh-port 14321 \
+  --ssh-accounts alice=alice@example.com
+```
+
+VMAN keeps HTTPS on the server’s Tailscale IP. SSH works while VMAN waits for Tailscale to become available. `--ssh-port` sets the expected browser port on your computer and defaults to 14321 when both are enabled. The server opens no extra TCP port. Agent Access shows the API address for the connection you’re using.
+
+For **SSH only**, omit `--tailscale-https`. This works without Tailscale installed. In this mode `--port` sets the local forward port unless you specify `--ssh-port`.
 
 ```sh
 cd /vman
@@ -88,7 +100,7 @@ On your computer, make an outbound SSH connection and keep it open.
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14321:/vman/dashboard.sock alice@server
 ```
 
-Open [the forwarded dashboard](http://127.0.0.1:14321). The server listens on a Unix socket. It obtains the connecting Linux UID from the kernel and looks up the configured VMAN account. The port option specifies the expected local browser port. Every process that can use this local forward has that account's dashboard privileges. Keep the port on loopback and use it on a trusted computer. Close the SSH connection to end local access. Guest uptime is independent of the forward.
+Open [the forwarded dashboard](http://127.0.0.1:14321). The server listens on a Unix socket. It obtains the connecting Linux UID from the kernel and looks up the configured VMAN account. Every process that can use this local forward has that account's dashboard privileges. Keep the port on loopback and use it on a trusted computer. Close the SSH connection to end local access. Guest uptime is independent of the forward.
 
 For another user, create their VMAN account and include their separate Linux user and login in the comma-separated mapping on startup. They run their own forward. The bearer API still requires a token and is available through the same forward. Avoid giving an untrusted agent access to the owner's dashboard forward.
 

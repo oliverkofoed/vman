@@ -13,7 +13,7 @@ For example, give a friend 8 vCPUs, 16 GiB of RAM and 100 GiB of disk. They can 
 VMAN is an early project for homelabs and small, trusted teams. It runs as root.
 
 - **Host** — Debian 13 or Ubuntu 24.04 on x86-64 with Git, KVM and TAP. Allow up to 10 GiB for the build plus space for VMs. Use ext4 or XFS for guaranteed disk allocation.
-- **Console** — Join the server to Tailscale, enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) and allow your device to reach TCP port 8443. For a host without Tailscale, use [direct HTTPS or SSH](docs/operations.md#start-the-installed-linux-build) instead.
+- **Console** — Join the server to Tailscale, enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) and allow your device to reach TCP port 8443. You can also [forward the console over SSH](docs/operations.md#ssh-dashboard) alongside HTTPS. Hosts without Tailscale support [direct HTTPS](docs/operations.md#direct-https-dashboard) or SSH.
 
 On the server, install directly into `/vman`. The preflight check reports any missing [host tools](docs/operations.md#install-from-a-git-checkout).
 

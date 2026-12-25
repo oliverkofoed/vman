@@ -20,7 +20,23 @@ func filter[T any](items []T, keep func(T) bool) []T {
 	return out
 }
 
-func (s *Manager) view(id string) any {
+type dashboardView struct {
+	State
+	Actor        string             `json:"actor"`
+	HostHistory  metrics.History    `json:"hostHistory,omitempty"`
+	Diagnostics  *serverDiagnostics `json:"diagnostics,omitempty"`
+	Admin        bool               `json:"admin"`
+	WholeCores   int                `json:"wholeCores"`
+	Hardware     [3]int             `json:"hardware"`
+	History      any                `json:"history"`
+	Health       any                `json:"health"`
+	Address      string             `json:"address"`
+	Unavailable  string             `json:"unavailable"`
+	DiskPressure string             `json:"diskPressure"`
+	FreeBytes    int64              `json:"freeBytes"`
+}
+
+func (s *Manager) view(id string) dashboardView {
 	st := s.State
 	st.Archive = nil
 	admin := s.isAdmin(id)
@@ -56,21 +72,7 @@ func (s *Manager) view(id string) any {
 			health[t.key()] = s.live.healthy[t.key()]
 		}
 	}
-	return struct {
-		State
-		Actor        string             `json:"actor"`
-		HostHistory  metrics.History    `json:"hostHistory,omitempty"`
-		Diagnostics  *serverDiagnostics `json:"diagnostics,omitempty"`
-		Admin        bool               `json:"admin"`
-		WholeCores   int                `json:"wholeCores"`
-		Hardware     [3]int             `json:"hardware"`
-		History      any                `json:"history"`
-		Health       any                `json:"health"`
-		Address      string             `json:"address"`
-		Unavailable  string             `json:"unavailable"`
-		DiskPressure string             `json:"diskPressure"`
-		FreeBytes    int64              `json:"freeBytes"`
-	}{st, id, host, diag, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, s.live.address, s.live.unavailable, space.pressure, free}
+	return dashboardView{st, id, host, diag, admin, len(s.live.cpus.Cores), s.live.capacity.values(), s.history(st.VMs), health, "", s.live.unavailable, space.pressure, free}
 }
 
 func (s *Manager) find(id string) *VM {

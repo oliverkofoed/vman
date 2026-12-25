@@ -4,7 +4,7 @@ VMAN lets people share a Linux/KVM server, launch Firecracker VMs from a browser
 
 ## Server and accounts
 
-VMAN ships as one Go executable for Linux x86-64 with KVM. By default the dashboard and API use the host’s Tailscale HTTPS address. The owner can [share the machine](https://tailscale.com/docs/features/sharing) and limit access to the dashboard port. Direct HTTPS and an SSH-forwarded Unix socket also work without Tailscale on the host.
+VMAN ships as one Go executable for Linux x86-64 with KVM. By default the dashboard and API use the host’s Tailscale HTTPS address. The owner can [share the machine](https://tailscale.com/docs/features/sharing) and limit access to the dashboard port. Direct HTTPS and an SSH-forwarded Unix socket also work without Tailscale on the host. The SSH socket can run alongside Tailscale HTTPS. Each listener authenticates requests independently.
 
 Admins grant access immediately with **Accounts → Add account**. VMAN sends no email. Members manage their own VMs. Server admins also manage accounts, quotas, shared images and host settings. Guest terminals and credentials stay private to each account.
 

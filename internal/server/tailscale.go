@@ -37,8 +37,8 @@ func LocalGet(ctx context.Context, path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(res.Body, 4<<20))
 }
 
-func Self() (string, string, error) {
-	data, e := LocalGet(context.Background(), "status?peers=false")
+func self(ctx context.Context) (string, string, error) {
+	data, e := LocalGet(ctx, "status?peers=false")
 	if e != nil {
 		return "", "", e
 	}

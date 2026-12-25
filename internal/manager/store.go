@@ -82,7 +82,6 @@ type production struct {
 	launch      func(microvm.Boot) (microvm.Instance, error)
 	downloads   map[string]chan struct{}
 	uploads     chan struct{}
-	address     string
 	unavailable string
 }
 

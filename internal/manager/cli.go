@@ -37,10 +37,13 @@ func Main(files embed.FS, defaultMachinesDir, version, revision string) {
 	external := flags.Bool("external-runtime", false, "require a separately supervised VM runtime")
 	dir := flags.String("dir", defaultMachinesDir, "private VMAN directory")
 	ownerEmail := flags.String("owner", "", "owner login for initial setup")
-	port := flags.Int("port", 8443, "HTTPS port or local SSH forward port")
-	socket := flags.String("ssh-socket", "", "Linux Unix socket for SSH dashboard access without host Tailscale")
-	accounts := flags.String("ssh-accounts", "", "comma-separated SSH user=VMAN login mappings")
-	var direct server.Direct
+	var dashboard server.Config
+	flags.IntVar(&dashboard.Port, "port", 8443, "HTTPS port or local SSH forward port in SSH-only mode")
+	flags.StringVar(&dashboard.Socket, "ssh-socket", "", "Unix socket for SSH dashboard access")
+	flags.StringVar(&dashboard.Accounts, "ssh-accounts", "", "comma-separated SSH user=VMAN login mappings")
+	flags.BoolVar(&dashboard.TailscaleHTTPS, "tailscale-https", false, "keep Tailscale HTTPS enabled alongside --ssh-socket")
+	flags.IntVar(&dashboard.SSHPort, "ssh-port", 0, "expected local forward port (default 14321 alongside HTTPS, otherwise --port)")
+	direct := &dashboard.Direct
 	flags.StringVar(&direct.Host, "https-host", "", "DNS name for direct HTTPS")
 	flags.StringVar(&direct.IP, "https-ip", "", "IPv4 address for direct HTTPS")
 	flags.StringVar(&direct.Cert, "cert", "", "TLS certificate chain")
@@ -64,7 +67,7 @@ func Main(files embed.FS, defaultMachinesDir, version, revision string) {
 			bootArgs = append(bootArgs, "--"+f.Name+"="+f.Value.String())
 		}
 	})
-	if err := start(mode, *dir, *ownerEmail, *port, *socket, *accounts, direct, *external, bootArgs); err != nil {
+	if err := start(mode, *dir, *ownerEmail, dashboard, *external, bootArgs); err != nil {
 		log.Fatal(err)
 	}
 }

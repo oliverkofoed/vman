@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -122,7 +123,13 @@ func (s *Manager) liveAPI(w http.ResponseWriter, r *http.Request, identify func(
 			return
 		}
 		if r.Method == "GET" {
-			data, e := json.Marshal(s.view(q.Actor))
+			// SSH forwards use a Unix socket and must advertise the local
+			// browser URL to agents even when HTTPS is also listening.
+			view := s.view(q.Actor)
+			if addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && r.TLS != nil {
+				view.Address = addr.IP.String()
+			}
+			data, e := json.Marshal(view)
 			s.Unlock()
 			if e != nil {
 				server.Reject(w, http.StatusInternalServerError, "Cannot serialize state")
