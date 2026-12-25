@@ -12,7 +12,7 @@ Users add SSH public keys and can connect their own tailnet once with a [scoped 
 
 The first visit to **Agent access** creates a token. Users can list, select, create and revoke tokens. Agent tokens last one year and control only the VMs they create, subject to configurable limits and permissions. Ordinary API tokens cover one account until revoked.
 
-Pass the agent’s public key as `sshPublicKey` on creation. Keep its private key local. Verify the returned `hostKey` and connect over the tailnet as root at `ip` on port 22. Expiry or revocation withdraws the token’s managed SSH grants on v2 guests. Offline guests reconcile at startup. Other valid grants and independently installed keys remain.
+The copied instructions tell the agent to generate a fresh Ed25519 key pair locally for each VM and send only its public key as `sshPublicKey` on creation. No saved account key is required. The agent waits for the VM, pins the returned `hostKey` and connects as root over Tailscale on port 22. Expiry or revocation withdraws the token’s managed SSH grants on v2 guests. Offline guests reconcile at startup. Other valid grants and independently installed keys remain.
 
 ## Capacity
 

@@ -205,7 +205,14 @@ Each connector runs with a separate UID and receives access to its zone's Unix s
 
 ## API and agents
 
-Open **Agent access** for ready-to-copy instructions. A first visit creates one token. Additional tokens can set count, lifetime, size, power and deletion limits. Agent grants last one year and manage only VMs created by that grant. Agents use catalog images. Ordinary **API tokens** manage all VMs in one account until revoked.
+For a coding agent, open **Agent access**, select a token and click **Copy instructions**. Paste the instructions into a trusted agent session along with the task. For example, ask it to create a two-hour Debian VM, connect over SSH and install your project.
+
+- The agent needs access to the API. For remote SSH, [connect the account’s tailnet](#connect-a-tailnet-for-guest-ssh) before creation and allow the agent to reach the guest on TCP 22. An agent running in another VM in the same account can use `privateIp`.
+- The agent generates a fresh local Ed25519 key pair per VM and sends only the public key in `sshPublicKey`. No saved account key is required. Existing account keys still apply by default. Keep the generated private key directory for reconnections.
+- The agent polls the VM until the guest and SSH key are ready. It pins the full `hostKey` returned by the API in a per-VM `known_hosts` file before connecting as root. If the key changes unexpectedly, stop and investigate.
+- A first visit creates a token. Each agent token lasts one year and manages only VMs it creates. Create additional tokens to customize count, lifetime, size and permissions. Agents use catalog images. Revocation or expiry withdraws managed SSH grants on v2 guests.
+
+Ordinary **API tokens** manage all VMs in one account until revoked. This example assumes a saved account key.
 
 ```sh
 export VMAN_URL=https://your-host.your-tailnet.ts.net:8443
@@ -216,8 +223,6 @@ curl -fsS "$VMAN_URL/v1/vms" \
   -H "Idempotency-Key: build-001" \
   -d '{"name":"build","image":"debian-stable","vcpus":2,"ramGiB":4,"diskGiB":30,"ttl":"2h"}'
 ```
-
-Supply a single OpenSSH public key in `sshPublicKey` if no account key exists or if a dedicated agent key is desired. Keep the private key local. Poll for `phase`, `problem`, `hostKey` and `ip`. Check the SSH host key before connecting with `ssh -o IdentitiesOnly=yes -i ~/.ssh/vman_agent root@<ip>`. Token revocation withdraws its managed SSH key grants on v2 guests.
 
 | Request | Action |
 | --- | --- |

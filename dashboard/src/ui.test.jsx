@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "./main";
+import { instructions } from "./agentInstructions";
 const request = globalThis.fetch;
 const dir = mkdtempSync(join(tmpdir(), "vman-tests-"));
 const binary = join(dir, "server");
@@ -219,6 +220,59 @@ test.each([
 ])("renders %s", async (page) => {
   await show(page);
 });
+test("live instructions provision a separate SSH key even with saved account keys", () => {
+  const grant = {
+    vcpus: 2,
+    ramGiB: 4,
+    diskGiB: 12,
+    lifetime: 1,
+    count: 1,
+    expires: 1900000000,
+  };
+  const actor = {
+    id: "member",
+    reserved: [false],
+    tail: "demo.ts.net",
+    keys: ["Laptop"],
+  };
+  const data = {
+    actor: actor.id,
+    address: "100.64.0.10",
+    images: [{ source: "Catalog", id: "debian-stable" }],
+  };
+  const text = instructions(grant, "example-token", actor, data);
+  const post = text.indexOf("POST /v1/vms");
+  expect(text.indexOf("ssh-keygen -q -t ed25519")).toBeGreaterThan(0);
+  expect(text.indexOf("ssh-keygen")).toBeLessThan(post);
+  expect(text).toContain("mktemp -d");
+  expect(JSON.parse(text.match(/^\{.*\}$/m)[0])).toMatchObject({
+    sshPublicKey: "<contents of id_ed25519.pub>",
+    image: "debian-stable",
+    ttl: "1h",
+  });
+  expect(text).toContain("demo.ts.net");
+  expect(text.indexOf("Poll GET /v1/vms/{id}")).toBeGreaterThan(post);
+  expect(text).toContain("keyStatus=applied");
+  expect(text).toContain("Wait for a nonempty ip");
+  expect(text).toContain("StrictHostKeyChecking=yes");
+  expect(text).toContain('UserKnownHostsFile="$keydir/known_hosts"');
+  expect(text).toContain('"${hostKey:?}"');
+  expect(text).toContain("root@$ip");
+  expect(text).not.toMatch(
+    /\/v1\/vms\/\{id\}\/(start|stop|reboot|clone|resize)|DELETE /,
+  );
+  const local = instructions(
+    grant,
+    "example-token",
+    { ...actor, tail: "", keys: [] },
+    { ...data, address: "" },
+  );
+  expect(local).toContain("SSH tunnel");
+  expect(local).toContain("stop before creating the VM");
+  expect(local).toContain("use privateIp");
+  expect(local).not.toContain("Wait for a nonempty ip");
+});
+
 test("agent instructions include a working scoped VM lifecycle and reuse the token", async () => {
   await show("agents");
   fireEvent.click(
@@ -236,11 +290,16 @@ test("agent instructions include a working scoped VM lifecycle and reuse the tok
       window.location.origin.replace("://localhost:", "://127.0.0.1:"),
   );
   expect(prompt).toContain("sshPublicKey");
-  expect(prompt).toContain("root@<ip>");
+  expect(prompt).not.toContain("root@$ip");
   expect(prompt).toContain("oliver.ts.net");
   expect(prompt).toContain("Do not connect to its example IPs");
   const authorization = prompt.match(/^Authorization: (Bearer \S+)$/m)[1];
-  const body = prompt.match(/^\{.*\}$/m)[0];
+  const example = JSON.parse(prompt.match(/^\{.*\}$/m)[0]);
+  expect(example.sshPublicKey).toBe("<contents of id_ed25519.pub>");
+  // A public test fixture only, formatted as a single OpenSSH line.
+  example.sshPublicKey =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea vman-agent";
+  const body = JSON.stringify(example);
   const headers = {
     authorization,
     "Content-Type": "application/json",
@@ -254,6 +313,7 @@ test("agent instructions include a working scoped VM lifecycle and reuse the tok
   expect(create.status).toBe(201);
   const vm = await create.json();
   expect(vm.account).toBe("oliver");
+  expect(vm.sshKeyFingerprint).toMatch(/^SHA256:/);
   const commands = Array.from(
     prompt.matchAll(/^(POST|DELETE)\s+(\/v1\/vms\/\{id\}\S*)/gm),
   );

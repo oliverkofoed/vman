@@ -94,6 +94,51 @@ func TestLiveStorage(t *testing.T) {
 	}
 }
 
+func agentToken(t *testing.T, s *Manager, login string) (string, Grant) {
+	t.Helper()
+	var response struct {
+		Secret string
+		Grant  Grant
+	}
+	if err := json.Unmarshal(dashboard(t, s, login, Action{Op: "open-agent"}, 200), &response); err != nil || response.Secret == "" {
+		t.Fatal("could not open agent token", err)
+	}
+	return response.Secret, response.Grant
+}
+
+func TestAgentSSHProvisioning(t *testing.T) {
+	s := testManager(t)
+	s.Reserve.Disk = 0
+	s.Images = []Image{{ID: "debian-stable", Source: "Catalog", Cached: true}}
+	s.live.Assets["debian-stable"] = asset{GuestVersion: 2, Bytes: 4096}
+	token, grant := agentToken(t, s, testOwner)
+	q := Action{Name: "agent-build", Image: "debian-stable", Resources: Resources{1, 1, 4}, DiskPolicy: "thin"}
+	tokenCall(t, s, token, "POST", "/v1/vms", q, "no-key", 422)
+	_, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.SSHPublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	vm := tokenCall(t, s, token, "POST", "/v1/vms", q, "build", 201)
+	retry := tokenCall(t, s, token, "POST", "/v1/vms", q, "build", 200)
+	if vm.ID != retry.ID || len(s.VMs) != 1 || vm.SSHKeyFingerprint != ssh.FingerprintSHA256(signer.PublicKey()) {
+		t.Fatal("expected one VM with the agent's key")
+	}
+	p := s.live.Plans[vm.ID]
+	if len(s.profile(liveOwner).Keys) != 0 || len(p.Keys) != 1 || p.Keys[0] != q.SSHPublicKey ||
+		len(p.KeyGrants) != 1 || p.KeyGrants[0].Issuer != grant.ID {
+		t.Fatal("expected a VM-specific SSH grant issued by this token")
+	}
+	dashboard(t, s, testOwner, Action{Op: "revoke-agent", ID: grant.ID}, 200)
+	if len(p.Keys) != 0 || len(p.KeyGrants) != 0 {
+		t.Fatal("revocation retained the agent's SSH grant")
+	}
+}
+
 func TestRealFleet(t *testing.T) {
 	dir := os.Getenv("VMAN_FLEET_TEST")
 	if dir == "" {
@@ -123,6 +168,7 @@ func TestRealFleet(t *testing.T) {
 		return key
 	}
 	primary, friend := token(testOwner), token(other.Email)
+	agent, _ := agentToken(t, s, other.Email)
 	create := func(key, name, image string) VM {
 		q := Action{SSHPublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Name: name, Resources: Resources{1, 1, 4}, Image: image, TTL: "5m"}
 		retry := identity.NewID()
@@ -134,7 +180,7 @@ func TestRealFleet(t *testing.T) {
 	}
 	a := create(primary, "alpha", "debian-stable")
 	b := create(primary, "beta", "ubuntu-lts")
-	c := create(friend, "delta", "debian-stable")
+	c := create(agent, "delta", "debian-stable")
 	wait := func(key string, v VM, phase string) VM {
 		for i := 0; i < 60; i++ {
 			v = tokenCall(t, s, key, "GET", "/v1/vms/"+v.ID, Action{}, "", 200)
@@ -151,7 +197,7 @@ func TestRealFleet(t *testing.T) {
 	}
 	a = wait(primary, a, "running")
 	b = wait(primary, b, "running")
-	c = wait(friend, c, "running")
+	c = wait(agent, c, "running")
 	t.Log(a.Name, a.PrivateIP, b.Name, b.PrivateIP, c.Name, c.PrivateIP)
 	tokenCall(t, s, friend, "GET", "/v1/vms/"+a.ID, Action{}, "", 404)
 	shell := func(v VM, cmd string) string {

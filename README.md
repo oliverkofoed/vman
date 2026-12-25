@@ -37,7 +37,7 @@ VMs in the same account can reach each other by name, such as `web-01.vman`. To 
 ## Share access
 
 - **People** — Share the host through Tailscale, then enter their login and resource limits in **Accounts → Add account**. Choose **Reserved** to hold capacity or **Shared** to use spare capacity. Send them the console URL. They add their own keys and tailnet.
-- **Agents** — Open **Agent access** to copy API and SSH instructions for a coding agent. Each token lasts one year, has configurable limits and manages only VMs it creates. [API tokens](docs/operations.md#api-and-agents) cover all VMs in one account.
+- **Agents** — Paste the instructions from **Agent access** into a trusted coding agent. It can generate its own SSH key, create a VM and sign in. Each token lasts one year and manages only VMs it creates. [API tokens](docs/operations.md#api-and-agents) cover all VMs in one account.
 
 ## Daily operations
 
